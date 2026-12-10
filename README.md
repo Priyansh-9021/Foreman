@@ -80,6 +80,27 @@ recent = memory_store(database_url, SearchMemories(limit=5))
 
 Supply both `embedding` and `embedding_model` to save or search vectors produced by your embedding model. Semantic search ranks vectors of the same model and dimension by Euclidean distance, with the closest first. Searches without a vector return the most recent records. [pgvector querying](https://github.com/pgvector/pgvector#querying)
 
+## Register agent tools
+
+Pass `ToolSpec` entries to `tool_registry` to build a read-only mapping by tool name. Duplicate names fail during registration. Each entry carries a `requires_approval` flag for the worker to check before invoking a tool. The flag defaults to `True`.
+
+```python
+from langchain_core.tools import tool
+
+from foreman.llm import llm_client
+from foreman.tools import ToolSpec, tool_registry
+
+
+@tool
+def count_words(text: str) -> int:
+    """Count whitespace-delimited words in text."""
+    return len(text.split())
+
+
+registry = tool_registry([ToolSpec(count_words, requires_approval=False)])
+model = llm_client().bind_tools([entry.tool for entry in registry.values()])
+```
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
