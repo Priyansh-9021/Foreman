@@ -26,7 +26,7 @@ Copy-Item .env.example .env
 docker compose up -d --wait
 ```
 
-Compose publishes PostgreSQL on `127.0.0.1:5432`, Valkey on `127.0.0.1:6379`, and Ollama on `127.0.0.1:11434`. Update the port setting and corresponding connection URLs in `.env` if you need a different host port. The PostgreSQL image ships with pgvector. The `init_db_schema` step will enable the extension and create Foreman's schema.
+Compose publishes PostgreSQL on `127.0.0.1:5432`, Valkey on `127.0.0.1:6379`, and Ollama on `127.0.0.1:11434`. Update the port setting and corresponding connection URLs in `.env` if you need a different host port. The PostgreSQL image ships with pgvector.
 
 Compose starts Ollama in CPU mode. When you're ready to use the LLM, pull the model into the Ollama volume. The download is about 14 GB. [Ollama Docker guide](https://docs.ollama.com/docker) · [Ollama model catalog](https://ollama.com/library/gpt-oss)
 
@@ -37,6 +37,21 @@ docker compose exec ollama ollama pull gpt-oss:20b
 If you already run Ollama on your host, use `docker compose up -d --wait postgres valkey` and point `OLLAMA_BASE_URL` at that instance. If you only need the database for schema work, use `docker compose up -d --wait postgres`.
 
 Use `docker compose down` to stop the stack while keeping its named volumes.
+
+## Initialize the database
+
+Run from the repository root in PowerShell. Use your configured `DATABASE_URL` if your connection settings differ from the local defaults below. The database role needs permission to enable pgvector and create the `foreman` schema.
+
+```powershell
+docker compose up -d --wait postgres
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ./backend
+$env:DATABASE_URL = 'postgresql://foreman:foreman_local_dev@127.0.0.1:5432/foreman'
+.\.venv\Scripts\python.exe -c "import os; from foreman.db import init_db_schema; init_db_schema(os.environ['DATABASE_URL'])"
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests -v
+```
+
+`init_db_schema` enables pgvector and creates `foreman.tasks`, `foreman.approvals`, and `foreman.memories`. Re-running it preserves records. `memories.embedding` supports different vector dimensions, and `embedding_model` identifies how each stored embedding was generated.
 
 ## Aiven connections
 
