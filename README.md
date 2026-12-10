@@ -53,6 +53,17 @@ $env:DATABASE_URL = 'postgresql://foreman:foreman_local_dev@127.0.0.1:5432/forem
 
 `init_db_schema` enables pgvector and creates `foreman.tasks`, `foreman.approvals`, and `foreman.memories`. Re-running it preserves records. `memories.embedding` supports different vector dimensions, and `embedding_model` identifies how each stored embedding was generated.
 
+## Use the local chat model
+
+With the virtual environment set up, start Ollama and pull `gpt-oss:20b` as shown above. From the repository root, reinstall the backend to pick up the Ollama integration and try a local response.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ./backend
+.\.venv\Scripts\python.exe -c "from foreman.llm import llm_client; print(llm_client().invoke('Reply with the word ready.').text)"
+```
+
+`llm_client()` defaults to `gpt-oss:20b` at `http://127.0.0.1:11434`. Set `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in the process environment to use other values, or pass them as `base_url` and `model`. Use `timeout` to override the default HTTP timeout of 120 seconds. The returned `ChatOllama` model supports sync and async calls, token streaming, and tool binding. [LangChain Ollama integration](https://docs.langchain.com/oss/python/integrations/chat/ollama)
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
