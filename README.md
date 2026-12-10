@@ -101,6 +101,23 @@ registry = tool_registry([ToolSpec(count_words, requires_approval=False)])
 model = llm_client().bind_tools([entry.tool for entry in registry.values()])
 ```
 
+## Run a worker
+
+Reinstall the backend with `pip install -e ./backend` in the virtual environment to pick up LangGraph. Build a worker with a chat model, the tool registry for its role, and optional specialist instructions. Each invocation starts with a fresh transcript.
+
+```python
+from foreman.llm import llm_client
+from foreman.worker import worker_agent
+
+worker = worker_agent(llm_client(), registry, instructions="Analyze the assigned text.")
+result = worker.invoke({"task": "Count the words in 'ready to begin'."})
+outcome = result["outcome"]
+```
+
+The worker executes allowed calls and passes their results back to the model. A batch containing an approval-required call returns `approval_required` before running any calls in that batch. The outcome contains the calls requiring approval, and `result["messages"]` preserves the full request. Invalid calls and exhausted tool budgets return `blocked` with a reason. The default budget is eight tool calls per task.
+
+Tool execution uses LangChain's synchronous `invoke` interface. Tool failures raised by the tool propagate to the caller.
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
