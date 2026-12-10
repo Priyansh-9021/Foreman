@@ -64,6 +64,22 @@ With the virtual environment set up, start Ollama and pull `gpt-oss:20b` as show
 
 `llm_client()` defaults to `gpt-oss:20b` at `http://127.0.0.1:11434`. Set `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in the process environment to use other values, or pass them as `base_url` and `model`. Use `timeout` to override the default HTTP timeout of 120 seconds. The returned `ChatOllama` model supports sync and async calls, token streaming, and tool binding. [LangChain Ollama integration](https://docs.langchain.com/oss/python/integrations/chat/ollama)
 
+## Store and search memory
+
+After `init_db_schema`, pass a `SaveMemory` or `SearchMemories` request to `memory_store`. Omitting `task_id` uses shared memory. Passing a task ID limits the operation to that task. Reuse the same `memory_id` when retrying a write so the first saved record is preserved.
+
+```python
+import os
+
+from foreman.memory import SaveMemory, SearchMemories, memory_store
+
+database_url = os.environ["DATABASE_URL"]
+memory_id = memory_store(database_url, SaveMemory("Remember this handoff."))
+recent = memory_store(database_url, SearchMemories(limit=5))
+```
+
+Supply both `embedding` and `embedding_model` to save or search vectors produced by your embedding model. Semantic search ranks vectors of the same model and dimension by Euclidean distance, with the closest first. Searches without a vector return the most recent records. [pgvector querying](https://github.com/pgvector/pgvector#querying)
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
