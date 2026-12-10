@@ -1,0 +1,129 @@
+"""LangGraph worker for a single delegated task."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Literal, TypedDict, cast
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolCall,
+    ToolMessage,
+)
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
+
+from foreman.tools import ToolSpec
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerOutcome:
+    status: Literal["completed", "approval_required", "blocked"]
+    output: str | None = None
+    reason: str | None = None
+    pending_tool_calls: tuple[ToolCall, ...] = ()
+
+
+class WorkerInput(TypedDict):
+    task: str
+
+
+class WorkerResult(TypedDict):
+    messages: list[AnyMessage]
+    outcome: WorkerOutcome
+
+
+class _WorkerState(WorkerInput, WorkerResult):
+    pass
+
+
+def worker_agent(
+    model: BaseChatModel,
+    tools: Mapping[str, ToolSpec],
+    *,
+    instructions: str = "Complete the assigned task. Use tools when needed and state any uncertainties.",
+    max_tool_calls: int = 8,
+) -> CompiledStateGraph[_WorkerState, None, WorkerInput, WorkerResult]:
+    """Build a reusable worker that invokes registered tools subject to their approval flags."""
+    if type(max_tool_calls) is not int or max_tool_calls < 0:
+        raise ValueError("The worker tool call limit must be a nonnegative integer.")
+
+    registered = dict(tools)
+    chat = model.bind_tools([spec.tool for spec in registered.values()]) if registered else model
+
+    def ask_model(
+        state: _WorkerState, config: RunnableConfig
+    ) -> Command[Literal["tools", "__end__"]]:
+        messages = state.get("messages")
+        if messages is None:
+            task = state.get("task")
+            if not isinstance(task, str) or not task.strip():
+                raise ValueError("A worker task must be nonempty text.")
+            messages = [SystemMessage(instructions), HumanMessage(task)]
+
+        reply = chat.invoke(messages, config=config)
+        if not isinstance(reply, AIMessage):
+            raise TypeError("The worker model must return an AIMessage.")
+
+        outcome = _decide(reply, messages, registered, max_tool_calls)
+        transcript = [*messages, reply]
+        if outcome is None:
+            return Command(update={"messages": transcript}, goto="tools")
+        return Command(update={"messages": transcript, "outcome": outcome}, goto=END)
+
+    def run_tools(state: _WorkerState, config: RunnableConfig) -> dict[str, list[AnyMessage]]:
+        messages = state["messages"]
+        reply = cast(AIMessage, messages[-1])
+        results: list[ToolMessage] = []
+        for call in reply.tool_calls:
+            result = registered[call["name"]].tool.invoke({**call, "type": "tool_call"}, config=config)
+            if not isinstance(result, ToolMessage) or result.tool_call_id != call["id"]:
+                raise TypeError(f"Tool {call['name']!r} must return a result for its own call ID.")
+            results.append(result)
+        return {"messages": [*messages, *results]}
+
+    graph = StateGraph(_WorkerState, input_schema=WorkerInput, output_schema=WorkerResult)
+    graph.add_node("model", ask_model)
+    graph.add_node("tools", run_tools)
+    graph.add_edge(START, "model")
+    graph.add_edge("tools", "model")
+    return graph.compile().with_config({"recursion_limit": 2 * max_tool_calls + 3})
+
+
+def _decide(
+    reply: AIMessage,
+    messages: Sequence[AnyMessage],
+    tools: Mapping[str, ToolSpec],
+    max_tool_calls: int,
+) -> WorkerOutcome | None:
+    if reply.invalid_tool_calls:
+        return WorkerOutcome("blocked", reason="The model returned a malformed tool call.")
+
+    calls = reply.tool_calls
+    if not calls:
+        if reply.text.strip():
+            return WorkerOutcome("completed", output=reply.text)
+        return WorkerOutcome("blocked", reason="The model returned no answer.")
+
+    call_ids = {call["id"] for call in calls}
+    used_ids = {message.tool_call_id for message in messages if isinstance(message, ToolMessage)}
+    if (
+        any(not call_id or not call_id.strip() for call_id in call_ids)
+        or len(call_ids) != len(calls)
+        or not call_ids.isdisjoint(used_ids)
+    ):
+        return WorkerOutcome("blocked", reason="Tool calls must have unique, nonempty IDs.")
+    if any(call["name"] not in tools for call in calls):
+        return WorkerOutcome("blocked", reason="The model requested an unregistered tool.")
+    if len(used_ids) + len(calls) > max_tool_calls:
+        return WorkerOutcome("blocked", reason="The worker reached its tool call limit.")
+
+    gated_calls = tuple(call for call in calls if tools[call["name"]].requires_approval)
+    if gated_calls:
+        return WorkerOutcome("approval_required", pending_tool_calls=gated_calls)
+    return None
