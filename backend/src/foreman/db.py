@@ -49,6 +49,18 @@ _CREATE_SCHEMA = sql.SQL("""
 """)
 
 
+def _vector_schema(connection: psycopg.Connection) -> str:
+    extension = connection.execute("""
+        SELECT namespace.nspname
+        FROM pg_catalog.pg_extension AS extension
+        JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+        WHERE extension.extname = 'vector'
+    """).fetchone()
+    if extension is None:
+        raise RuntimeError("The pgvector extension could not be found in the database.")
+    return extension[0]
+
+
 def init_db_schema(database_url: str) -> None:
     """Create the initial Foreman schema in the target database in one transaction."""
     with psycopg.connect(database_url) as connection:
@@ -56,13 +68,6 @@ def init_db_schema(database_url: str) -> None:
         connection.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK_KEY,))
         connection.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
-        extension = connection.execute("""
-            SELECT namespace.nspname
-            FROM pg_catalog.pg_extension AS extension
-            JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
-            WHERE extension.extname = 'vector'
-        """).fetchone()
-        if extension is None:
-            raise RuntimeError("The pgvector extension could not be found after setup.")
-
-        connection.execute(_CREATE_SCHEMA.format(vector_type=sql.Identifier(extension[0], "vector")))
+        connection.execute(
+            _CREATE_SCHEMA.format(vector_type=sql.Identifier(_vector_schema(connection), "vector"))
+        )
