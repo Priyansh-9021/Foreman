@@ -2,18 +2,19 @@
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Annotated, Literal, TypedDict
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any, Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolCall, messages_from_dict
 from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from typing_extensions import TypedDict
 
-from foreman.worker import WorkerInput, WorkerResult
+from foreman.worker import WorkerInput, WorkerOutcome, WorkerResult, _WorkerResume
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,10 +32,6 @@ class SupervisorOutcome:
     reason: str | None = None
 
 
-class SupervisorInput(TypedDict):
-    task: str
-
-
 class TaskAssignment(TypedDict):
     worker: str
     task: str
@@ -48,6 +45,16 @@ class SupervisorResult(TypedDict):
     assignments: list[TaskAssignment]
     subtasks: list[SubtaskResult]
     outcome: SupervisorOutcome
+
+
+class _SupervisorResume(TypedDict):
+    result: SupervisorResult
+    approved_calls: tuple[ToolCall, ...]
+
+
+class SupervisorInput(TypedDict, total=False):
+    task: str
+    resume: _SupervisorResume
 
 
 class _Assignment(BaseModel):
@@ -66,7 +73,8 @@ class _RoutingPlan(BaseModel):
 
 
 class _SupervisorState(SupervisorInput, SupervisorResult, total=False):
-    routing_confidence: float
+    routing_confidence: float | None
+    paused_worker: _WorkerResume | None
 
 
 def supervisor_route(
@@ -95,6 +103,30 @@ def supervisor_route(
     )
 
     def route(state: _SupervisorState, config: RunnableConfig) -> Command[Literal["delegate", "__end__"]]:
+        resume = state.get("resume")
+        if resume is not None:
+            saved = resume["result"]
+            assignments, subtasks = saved["assignments"], saved["subtasks"]
+            attempted = [TaskAssignment(worker=item["worker"], task=item["task"]) for item in subtasks]
+            if (
+                saved["outcome"].status != "approval_required"
+                or not 0 < len(subtasks) <= len(assignments) <= max_subtasks
+                or attempted != assignments[:len(subtasks)]
+                or any(item["worker"] not in registered for item in assignments[len(subtasks) - 1:])
+            ):
+                raise ValueError("The paused supervisor plan cannot be resumed.")
+            return Command(
+                update={
+                    "assignments": assignments,
+                    "subtasks": subtasks[:-1],
+                    "routing_confidence": saved["outcome"].routing_confidence,
+                    "paused_worker": _WorkerResume(
+                        messages=subtasks[-1]["result"]["messages"], approved_calls=resume["approved_calls"]
+                    ),
+                },
+                goto="delegate",
+            )
+
         task = state.get("task")
         if not isinstance(task, str) or not task.strip():
             raise ValueError("A supervisor task must be nonempty text.")
@@ -122,7 +154,11 @@ def supervisor_route(
         assignment = assignments[len(state["subtasks"])]
         worker_name = assignment["worker"]
         # The worker inherits tracing context and applies its own graph configuration.
-        result = registered[worker_name].agent.invoke({"task": assignment["task"]})
+        paused_worker = state.get("paused_worker")
+        worker_input = WorkerInput(task=assignment["task"])
+        if paused_worker is not None:
+            worker_input = WorkerInput(resume=paused_worker)
+        result = registered[worker_name].agent.invoke(worker_input)
         subtask = SubtaskResult(**assignment, result=result)
         subtasks = [*state["subtasks"], subtask]
 
@@ -134,7 +170,7 @@ def supervisor_route(
             reason = worker_outcome.reason or f"Worker {worker_name!r} could not finish its subtask."
             outcome = SupervisorOutcome("escalation_required", confidence, reason)
         elif len(subtasks) < len(assignments):
-            return Command(update={"subtasks": subtasks}, goto="delegate")
+            return Command(update={"subtasks": subtasks, "paused_worker": None}, goto="delegate")
         else:
             outcome = SupervisorOutcome("completed", confidence)
         return Command(update={"subtasks": subtasks, "outcome": outcome}, goto=END)
@@ -163,3 +199,39 @@ def _routing_issue(
 def _escalate_routing(reason: str, *, confidence: float | None = None) -> Command[Literal["__end__"]]:
     outcome = SupervisorOutcome("escalation_required", confidence, reason)
     return Command(update={"assignments": [], "subtasks": [], "outcome": outcome}, goto=END)
+
+
+def _serialize_result(result: SupervisorResult) -> dict[str, Any]:
+    subtasks = []
+    for subtask in result["subtasks"]:
+        worker_result = subtask["result"]
+        outcome = asdict(worker_result["outcome"])
+        outcome["pending_tool_calls"] = list(outcome["pending_tool_calls"])
+        messages = [
+            {"type": message.type, "data": message.model_dump(mode="json")}
+            for message in worker_result["messages"]
+        ]
+        subtasks.append({**subtask, "result": {"outcome": outcome, "messages": messages}})
+    return {
+        "assignments": result["assignments"],
+        "outcome": asdict(result["outcome"]),
+        "subtasks": subtasks,
+    }
+
+
+def _restore_result(payload: dict[str, Any]) -> SupervisorResult:
+    subtasks = []
+    for subtask in payload["subtasks"]:
+        worker_result = subtask["result"]
+        outcome = worker_result["outcome"]
+        subtasks.append(SubtaskResult(
+            worker=subtask["worker"],
+            task=subtask["task"],
+            result=WorkerResult(
+                messages=messages_from_dict(worker_result["messages"]),
+                outcome=WorkerOutcome(**{**outcome, "pending_tool_calls": tuple(outcome["pending_tool_calls"])}),
+            ),
+        ))
+    return SupervisorResult(
+        assignments=payload["assignments"], subtasks=subtasks, outcome=SupervisorOutcome(**payload["outcome"])
+    )

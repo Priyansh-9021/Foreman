@@ -191,6 +191,26 @@ When the supervisor returns `approval_required` or `escalation_required`, the wo
 
 You can also call the function with a serialized supervisor result and a UUID for the approval. Reuse the approval ID to recover the original request without changing its action, task snapshot, or decision. Use a new approval ID when the task is running and reaches a later handoff. Celery reports a failed job if approval storage raises an error.
 
+## Resume after a human decision
+
+Pass the approval UUID from the Celery result to `resume_after_approval` in a trusted backend process. Use the same supervisor and worker configuration that produced the handoff.
+
+```python
+from uuid import UUID
+
+from foreman.approvals import resume_after_approval
+
+receipt = resume_after_approval(
+    database_url,
+    approval_id=UUID(payload["approval_id"]),
+    decision="approved",
+    supervisor=supervisor,
+)
+print(receipt.status, receipt.pending_approval_id)
+```
+
+Tool approval resumes the saved worker transcript, runs the approved batch, and continues the remaining assignments. If another action needs approval, the receipt includes its new ID. Pass `decision="rejected"` to end the task, or pass `human_resolution="…"` with `decision="approved"` to close a handoff with no tool action. PostgreSQL records the decision before execution. Repeating the same decision reads the current task state. A process crash during execution can leave the task marked `running` for inspection.
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)

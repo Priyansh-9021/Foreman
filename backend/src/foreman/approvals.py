@@ -1,10 +1,21 @@
-"""Persist supervisor handoffs for human review."""
+"""Persist supervisor handoffs and apply human decisions."""
 
-from typing import Any
-from uuid import UUID
+import json
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import UUID, uuid5
 
 import psycopg
+from langchain_core.runnables import Runnable
 from psycopg.types.json import Jsonb
+
+from foreman.supervisor import (
+    SupervisorInput,
+    SupervisorResult,
+    _SupervisorResume,
+    _restore_result,
+    _serialize_result,
+)
 
 
 def escalate_to_human(
@@ -61,6 +72,130 @@ def escalate_to_human(
             WHERE id = %s
         """, (Jsonb(result), task_id))
     return approval_id
+
+
+@dataclass(frozen=True, slots=True)
+class ResumeResult:
+    task_id: UUID
+    status: str
+    result: dict[str, Any] | None
+    pending_approval_id: UUID | None = None
+
+
+def resume_after_approval(
+    database_url: str,
+    *,
+    approval_id: UUID,
+    decision: Literal["approved", "rejected"],
+    supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None,
+    human_resolution: str | None = None,
+) -> ResumeResult:
+    """Record a human decision once and continue the saved task when it has approved tools."""
+    if decision not in ("approved", "rejected"):
+        raise ValueError("The decision must be 'approved' or 'rejected'.")
+
+    resume: _SupervisorResume | None = None
+    with psycopg.connect(database_url) as connection:
+        connection.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
+        # Share the task-first lock order used by escalation.
+        task = connection.execute("""
+            SELECT id, prompt, status, result FROM foreman.tasks
+            WHERE id = (SELECT task_id FROM foreman.approvals WHERE id = %s)
+            FOR UPDATE
+        """, (approval_id,)).fetchone()
+        if task is None:
+            raise LookupError("Approval not found.")
+        task_id, prompt, status, snapshot = task
+        approval = connection.execute("""
+            SELECT status, action FROM foreman.approvals
+            WHERE id = %s AND task_id = %s FOR UPDATE
+        """, (approval_id, task_id)).fetchone()
+        if approval is None:
+            raise LookupError("Approval not found.")
+        current_decision, action = approval
+        if current_decision == decision:
+            pending = None
+            if status == "awaiting_approval":
+                pending = connection.execute("""
+                    SELECT id FROM foreman.approvals WHERE task_id = %s AND status = 'pending'
+                """, (task_id,)).fetchone()
+            return ResumeResult(task_id, status, snapshot, pending[0] if pending else None)
+        if current_decision != "pending":
+            raise ValueError("The approval already has a different decision.")
+        if status != "awaiting_approval":
+            raise ValueError("The task is not awaiting approval.")
+
+        status = "failed"
+        if decision == "approved":
+            if not isinstance(snapshot, dict):
+                raise ValueError("The approval is missing its saved task result.")
+            if action is None:
+                if snapshot["outcome"]["status"] != "escalation_required":
+                    raise ValueError("The approval is missing its saved tool action.")
+                if not isinstance(human_resolution, str) or not human_resolution.strip():
+                    raise ValueError("A handoff without a tool action requires a human resolution.")
+                snapshot = {
+                    **snapshot,
+                    "outcome": {**snapshot["outcome"], "status": "completed", "reason": None},
+                    "human_resolution": human_resolution.strip(),
+                }
+                status = "completed"
+            else:
+                if supervisor is None:
+                    raise ValueError("Approving tools requires the configured supervisor.")
+                if (
+                    snapshot["outcome"]["status"] != "approval_required"
+                    or json.dumps(_pending_action(snapshot), sort_keys=True) != json.dumps(action, sort_keys=True)
+                ):
+                    raise ValueError("The approval action does not match the saved task.")
+                resume = _SupervisorResume(
+                    result=_restore_result(snapshot), approved_calls=tuple(action["pending_tool_calls"])
+                )
+                status = "running"
+
+        connection.execute("""
+            UPDATE foreman.approvals SET status = %s, decided_at = now() WHERE id = %s
+        """, (decision, approval_id))
+        connection.execute("""
+            UPDATE foreman.tasks SET status = %s, result = %s, updated_at = now() WHERE id = %s
+        """, (status, Jsonb(snapshot) if snapshot is not None else None, task_id))
+
+    if resume is None or supervisor is None:
+        return ResumeResult(task_id, status, snapshot)
+
+    # Commit the claim before invoking tools. Only the caller that made the decision reaches this point.
+    try:
+        result = _serialize_result(supervisor.invoke({"resume": resume}))
+        outcome = result["outcome"]["status"]
+        if outcome == "completed":
+            _finish_running_task(database_url, task_id, "completed", result)
+            return ResumeResult(task_id, "completed", result)
+        next_id = escalate_to_human(
+            database_url,
+            task_id=task_id,
+            approval_id=uuid5(approval_id, "foreman.next_approval"),
+            prompt=prompt,
+            result=result,
+        )
+        return ResumeResult(task_id, "awaiting_approval", result, next_id)
+    except Exception as error:
+        try:
+            _finish_running_task(database_url, task_id, "failed", snapshot)
+        except Exception as write_error:
+            error.add_note(f"Could not record the failed task: {write_error}")
+        raise
+
+
+def _finish_running_task(
+    database_url: str, task_id: UUID, status: Literal["completed", "failed"], result: dict[str, Any]
+) -> None:
+    with psycopg.connect(database_url) as connection:
+        updated = connection.execute("""
+            UPDATE foreman.tasks SET status = %s, result = %s, updated_at = now()
+            WHERE id = %s AND status = 'running'
+        """, (status, Jsonb(result), task_id))
+        if updated.rowcount != 1:
+            raise RuntimeError("The running task no longer exists in the expected state.")
 
 
 def _pending_action(result: dict[str, Any]) -> dict[str, Any]:

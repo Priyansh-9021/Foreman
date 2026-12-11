@@ -1,6 +1,5 @@
 """Celery producer and worker configuration for Foreman tasks."""
 
-from dataclasses import asdict
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -8,7 +7,7 @@ from celery import Celery, Task
 from langchain_core.runnables import Runnable
 
 from foreman.approvals import escalate_to_human
-from foreman.supervisor import SupervisorInput, SupervisorResult
+from foreman.supervisor import SupervisorInput, SupervisorResult, _serialize_result
 
 
 RUN_TASK = "foreman.run_task"
@@ -57,22 +56,3 @@ def task_queue(
             return result
 
     return app
-
-
-def _serialize_result(result: SupervisorResult) -> dict[str, Any]:
-    subtasks = []
-    for subtask in result["subtasks"]:
-        worker_result = subtask["result"]
-        outcome = asdict(worker_result["outcome"])
-        outcome["pending_tool_calls"] = list(outcome["pending_tool_calls"])
-        messages = [
-            {"type": message.type, "data": message.model_dump(mode="json")}
-            for message in worker_result["messages"]
-        ]
-        subtasks.append({**subtask, "result": {"outcome": outcome, "messages": messages}})
-
-    return {
-        "assignments": result["assignments"],
-        "outcome": asdict(result["outcome"]),
-        "subtasks": subtasks,
-    }
