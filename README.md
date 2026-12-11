@@ -234,7 +234,7 @@ After `stream.ready`, use that UUID as the Celery job ID with `task_queue().send
 
 Both transports send an idle heartbeat. On a Valkey subscription failure, SSE sends `stream.error` and ends the response, while WebSocket closes with code `1013`. Valkey Pub/Sub delivers events only to connected subscribers. Read stored task and approval state separately when reconnecting. [Valkey delivery semantics](https://valkey.io/topics/pubsub/#delivery-semantics)
 
-The example API binds to localhost. Mount the event routes behind task authorization for a shared deployment.
+The example API binds to localhost. Put the task event and approval routes behind task authorization for a shared deployment.
 
 ## Watch task activity
 
@@ -251,6 +251,25 @@ Open [Foreman on localhost](http://localhost:5173), enter a task UUID, and selec
 The **Event timeline** uses the same connection as the graph. It shows the last 100 received updates for the selected task in arrival order, including tool success or failure and expandable worker output. Scroll up to read earlier events and select **Jump to latest** to follow new ones again. Events published while you were disconnected are unavailable in the timeline.
 
 From the frontend directory, run `npm test` for the unit tests and `npm run build` for type checking and a production build.
+
+## Review approvals in the task monitor
+
+Set `DATABASE_URL` for the API to review pending requests, reject them, and resolve human-only handoffs. To approve tool batches, put the API and Celery worker on the same supervisor configuration. For example, create a local `foreman_web.py` entry point that imports the supervisor from the worker example above.
+
+```python
+import os
+
+from foreman.api import create_app
+from foreman_worker import supervisor
+
+app = create_app(database_url=os.environ["DATABASE_URL"], supervisor=supervisor)
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn foreman_web:app --host 127.0.0.1 --port 8000
+```
+
+Watch the task UUID in the browser. **Approval required** opens when a request arrives, including a request already pending when you connect. Review the reason and the full tool batch, then choose **Approve & resume** or **Reject**. A human-only handoff needs a written resolution to complete. Closing the dialog leaves the request pending and you can reopen it with **Review pending approval**.
 
 ## Aiven connections
 

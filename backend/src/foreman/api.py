@@ -1,22 +1,26 @@
-"""FastAPI transports for live Foreman task events."""
+"""FastAPI transports for live Foreman task events and human review."""
 
+import os
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from uuid import UUID
 
 from anyio import CancelScope, create_task_group
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
+from langchain_core.runnables import Runnable
 from redis.exceptions import RedisError
 from starlette.types import Send
 
+from foreman.approval_api import router as approval_routes
 from foreman.events import TaskEvent, stream_events
+from foreman.supervisor import SupervisorInput, SupervisorResult
 
 
-app = FastAPI(title="Foreman")
+event_routes = APIRouter()
 
 
-@app.get("/tasks/{task_id}/events")
+@event_routes.get("/tasks/{task_id}/events")
 async def task_event_source(task_id: UUID) -> StreamingResponse:
     return _EventStreamResponse(task_id)
 
@@ -49,7 +53,7 @@ async def _sse_frames(task_id: UUID) -> AsyncGenerator[str, None]:
         yield f"event: {error.type}\ndata: {error.model_dump_json()}\n\n"
 
 
-@app.websocket("/tasks/{task_id}/events/ws")
+@event_routes.websocket("/tasks/{task_id}/events/ws")
 async def task_event_socket(websocket: WebSocket, task_id: UUID) -> None:
     await websocket.accept()
     async with create_task_group() as group:
@@ -69,3 +73,20 @@ async def task_event_socket(websocket: WebSocket, task_id: UUID) -> None:
             await websocket.close(code=1013)
         finally:
             group.cancel_scope.cancel()
+
+
+def create_app(
+    *,
+    database_url: str | None = None,
+    supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None,
+) -> FastAPI:
+    """Create the API with the database and supervisor used by the worker."""
+    application = FastAPI(title="Foreman")
+    application.state.approval_database_url = database_url
+    application.state.approval_supervisor = supervisor
+    application.include_router(event_routes)
+    application.include_router(approval_routes)
+    return application
+
+
+app = create_app(database_url=os.getenv("DATABASE_URL"))

@@ -86,6 +86,22 @@ class ResumeResult:
     pending_approval_id: UUID | None = None
 
 
+class ApprovalNotFound(LookupError):
+    """The approval does not exist for the requested task."""
+
+
+class ApprovalConflict(ValueError):
+    """The approval or task already moved to a different state."""
+
+
+class ApprovalResolutionRequired(ValueError):
+    """A human-only handoff needs a resolution before approval."""
+
+
+class ApprovalSupervisorRequired(ValueError):
+    """The server cannot resume a tool batch without its supervisor."""
+
+
 def resume_after_approval(
     database_url: str,
     *,
@@ -93,6 +109,7 @@ def resume_after_approval(
     decision: Literal["approved", "rejected"],
     supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None,
     human_resolution: str | None = None,
+    expected_task_id: UUID | None = None,
 ) -> ResumeResult:
     """Record a human decision once and continue the saved task when it has approved tools."""
     if decision not in ("approved", "rejected"):
@@ -105,17 +122,18 @@ def resume_after_approval(
         task = connection.execute("""
             SELECT id, prompt, status, result FROM foreman.tasks
             WHERE id = (SELECT task_id FROM foreman.approvals WHERE id = %s)
+              AND id = COALESCE(%s, id)
             FOR UPDATE
-        """, (approval_id,)).fetchone()
+        """, (approval_id, expected_task_id)).fetchone()
         if task is None:
-            raise LookupError("Approval not found.")
+            raise ApprovalNotFound("Approval not found.")
         task_id, prompt, status, snapshot = task
         approval = connection.execute("""
             SELECT status, action FROM foreman.approvals
             WHERE id = %s AND task_id = %s FOR UPDATE
         """, (approval_id, task_id)).fetchone()
         if approval is None:
-            raise LookupError("Approval not found.")
+            raise ApprovalNotFound("Approval not found.")
         current_decision, action = approval
         if current_decision == decision:
             pending = None
@@ -125,9 +143,9 @@ def resume_after_approval(
                 """, (task_id,)).fetchone()
             return ResumeResult(task_id, status, snapshot, pending[0] if pending else None)
         if current_decision != "pending":
-            raise ValueError("The approval already has a different decision.")
+            raise ApprovalConflict("The approval already has a different decision.")
         if status != "awaiting_approval":
-            raise ValueError("The task is not awaiting approval.")
+            raise ApprovalConflict("The task is not awaiting approval.")
 
         status = "failed"
         if decision == "approved":
@@ -137,7 +155,7 @@ def resume_after_approval(
                 if snapshot["outcome"]["status"] != "escalation_required":
                     raise ValueError("The approval is missing its saved tool action.")
                 if not isinstance(human_resolution, str) or not human_resolution.strip():
-                    raise ValueError("A handoff without a tool action requires a human resolution.")
+                    raise ApprovalResolutionRequired("A handoff without a tool action requires a human resolution.")
                 snapshot = {
                     **snapshot,
                     "outcome": {**snapshot["outcome"], "status": "completed", "reason": None},
@@ -146,7 +164,7 @@ def resume_after_approval(
                 status = "completed"
             else:
                 if supervisor is None:
-                    raise ValueError("Approving tools requires the configured supervisor.")
+                    raise ApprovalSupervisorRequired("Approving tools requires the configured supervisor.")
                 if (
                     snapshot["outcome"]["status"] != "approval_required"
                     or json.dumps(_pending_action(snapshot), sort_keys=True) != json.dumps(action, sort_keys=True)
