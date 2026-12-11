@@ -236,6 +236,20 @@ Both transports send an idle heartbeat. On a Valkey subscription failure, SSE se
 
 The example API binds to localhost. Mount the event routes behind task authorization for a shared deployment.
 
+## Watch the agent graph
+
+Use Node.js 24.15 or newer on the Node 24 line, or Node.js 26 or newer. Start the FastAPI server and the Celery worker with Valkey events enabled as shown above, then start the React app.
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
+
+Open [Foreman on localhost](http://localhost:5173), enter a task UUID, and select **Watch task**. You can also open the graph with `?task=<uuid>`. Once the graph shows **Live**, enqueue the job with that UUID. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs. When the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies the SSE route to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
+
+From the frontend directory, run `npm test` for the unit tests and `npm run build` for type checking and a production build.
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on `VALKEY_URL` and both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
