@@ -20,6 +20,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from typing_extensions import TypedDict
 
+from foreman.events import _emit_event
 from foreman.tools import ToolSpec
 
 
@@ -104,9 +105,15 @@ def worker_agent(
         reply = cast(AIMessage, messages[-1])
         results: list[ToolMessage] = []
         for call in reply.tool_calls:
-            result = registered[call["name"]].tool.invoke({**call, "type": "tool_call"}, config=config)
-            if not isinstance(result, ToolMessage) or result.tool_call_id != call["id"]:
-                raise TypeError(f"Tool {call['name']!r} must return a result for its own call ID.")
+            _emit_event("tool.started", tool=call["name"], call_id=call["id"])
+            try:
+                result = registered[call["name"]].tool.invoke({**call, "type": "tool_call"}, config=config)
+                if not isinstance(result, ToolMessage) or result.tool_call_id != call["id"]:
+                    raise TypeError(f"Tool {call['name']!r} must return a result for its own call ID.")
+            except Exception:
+                _emit_event("tool.finished", tool=call["name"], call_id=call["id"], status="error")
+                raise
+            _emit_event("tool.finished", tool=call["name"], call_id=call["id"], status=result.status)
             results.append(result)
         return {"messages": [*messages, *results]}
 
