@@ -11,14 +11,9 @@ import type { Edge, Node, NodeHandle, NodeProps, NodeTypes, Viewport } from '@xy
 import { Network, Workflow } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import {
-  graphEventTypes,
-  initialGraphState,
-  isActive,
-  readGraphEvent,
-  reduceGraph,
-} from './agent-graph-state'
+import { initialGraphState, isActive, reduceGraph } from './agent-graph-state'
 import type { AgentStatus } from './agent-graph-state'
+import { connectionLabel, normalizeTaskId, useTaskEvents } from './task-events'
 import '@xyflow/react/dist/style.css'
 import './agent-graph.css'
 
@@ -53,14 +48,6 @@ const statusLabel: Record<AgentStatus, string> = {
   blocked: 'Blocked',
   failed: 'Failed',
   unconfirmed: 'Awaiting update',
-}
-
-const connectionLabel = {
-  idle: 'No task',
-  connecting: 'Connecting',
-  live: 'Live',
-  reconnecting: 'Reconnecting',
-  offline: 'Offline',
 }
 
 function AgentNode({ data }: NodeProps<FlowAgent>) {
@@ -111,7 +98,7 @@ function FitGraph({ viewport }: { viewport: Viewport | null }) {
 }
 
 export function AgentGraph({ taskId, className }: AgentGraphProps) {
-  const id = taskId?.trim().toLowerCase() || null
+  const id = normalizeTaskId(taskId)
   return <TaskGraph key={id} taskId={id} className={className} />
 }
 
@@ -120,22 +107,7 @@ function TaskGraph({ taskId, className }: AgentGraphProps) {
   const [size, setSize] = useState({ width: 0, height: 0 })
   const viewport = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!taskId) return
-    const source = new EventSource(`/tasks/${encodeURIComponent(taskId)}/events`)
-    const receive = (message: MessageEvent<string>) => {
-      const event = readGraphEvent(message, taskId)
-      if (event) dispatch({ type: 'event', event })
-    }
-    source.onerror = () => dispatch({ type: 'disconnect', closed: source.readyState === EventSource.CLOSED })
-    for (const type of graphEventTypes) source.addEventListener(type, receive)
-
-    return () => {
-      source.onerror = null
-      for (const type of graphEventTypes) source.removeEventListener(type, receive)
-      source.close()
-    }
-  }, [taskId])
+  useTaskEvents(taskId, dispatch)
 
   useEffect(() => {
     if (!viewport.current || typeof ResizeObserver === 'undefined') return

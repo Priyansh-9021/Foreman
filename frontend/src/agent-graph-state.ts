@@ -1,3 +1,5 @@
+import type { Connection, TaskStreamAction } from './task-events'
+
 export type AgentStatus =
   | 'idle'
   | 'queued'
@@ -13,32 +15,11 @@ export type AgentStatus =
 type ToolActivity = { id: string; name: string }
 type WorkerState = { name: string; status: AgentStatus; tool?: ToolActivity }
 
-export type GraphEvent = {
-  type: string
-  worker: string | null
-  data: Record<string, unknown>
-}
-
 type GraphState = {
-  connection: 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offline'
+  connection: Connection
   supervisor: AgentStatus
   workers: WorkerState[]
 }
-
-type GraphAction = { type: 'event'; event: GraphEvent } | { type: 'disconnect'; closed: boolean }
-
-export const graphEventTypes = [
-  'stream.ready',
-  'stream.error',
-  'task.status',
-  'supervisor.routing',
-  'supervisor.planned',
-  'worker.started',
-  'worker.finished',
-  'tool.started',
-  'tool.finished',
-  'approval.requested',
-]
 
 const taskStatuses = new Map<unknown, AgentStatus>([
   ['running', 'running'],
@@ -62,26 +43,6 @@ export function initialGraphState(taskId: string | null): GraphState {
 
 export function isActive(status: AgentStatus): boolean {
   return status === 'running' || status === 'routing' || status === 'delegating'
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-export function readGraphEvent(message: MessageEvent<string>, taskId: string): GraphEvent | null {
-  try {
-    const value: unknown = JSON.parse(message.data)
-    if (!isRecord(value) || value.task_id !== taskId || value.type !== message.type || !isRecord(value.data)) {
-      return null
-    }
-    return {
-      type: message.type,
-      worker: typeof value.worker === 'string' && value.worker.length > 0 ? value.worker : null,
-      data: value.data,
-    }
-  } catch {
-    return null
-  }
 }
 
 function clearActiveWorkers(workers: WorkerState[]): WorkerState[] {
@@ -112,11 +73,12 @@ function startWorker(state: GraphState, worker: string | null, tool?: ToolActivi
   return isActive(state.supervisor) ? next : { ...next, supervisor: 'delegating' }
 }
 
-export function reduceGraph(state: GraphState, action: GraphAction): GraphState {
-  if (action.type === 'disconnect' || action.event.type === 'stream.error') {
+export function reduceGraph(state: GraphState, action: TaskStreamAction): GraphState {
+  if (action.type === 'connection') {
+    if (action.connection === 'live') return { ...state, connection: 'live' }
     return {
       ...state,
-      connection: action.type === 'disconnect' && action.closed ? 'offline' : 'reconnecting',
+      connection: action.connection,
       supervisor: isActive(state.supervisor) ? 'unconfirmed' : state.supervisor,
       workers: clearActiveWorkers(state.workers),
     }
@@ -124,8 +86,6 @@ export function reduceGraph(state: GraphState, action: GraphAction): GraphState 
 
   const { type, worker, data } = action.event
   switch (type) {
-    case 'stream.ready':
-      return { ...state, connection: 'live' }
     case 'supervisor.routing':
       return { ...state, supervisor: 'routing' }
     case 'supervisor.planned': {

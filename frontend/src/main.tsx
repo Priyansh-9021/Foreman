@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
 import '@fontsource/instrument-serif/latin-400.css'
 import { AgentGraph } from './AgentGraph'
+import { EventTimeline } from './EventTimeline'
 import './site.css'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -46,7 +47,7 @@ function App() {
         </div>
       </header>
       <main className="workspace">
-        <h1>Agent graph</h1>
+        <h1>Task monitor</h1>
         <form className="task-form" onSubmit={watchTask}>
           <label htmlFor="task-id">Task ID</label>
           <div className="task-form__actions">
@@ -84,7 +85,10 @@ function App() {
           </div>
           {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
         </form>
-        <AgentGraph key={watchAttempt} taskId={taskId} />
+        <div className="task-monitor" key={watchAttempt}>
+          <AgentGraph taskId={taskId} />
+          <EventTimeline taskId={taskId} />
+        </div>
       </main>
     </>
   )

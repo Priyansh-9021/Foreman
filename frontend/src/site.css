@@ -133,6 +133,16 @@ button { cursor: pointer; }
 
 .stop-button:hover { background: #e9e3d1; }
 
+.task-monitor {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+@media (max-width: 940px) {
+  .task-monitor { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 640px) {
   .site-header__inner,
   .workspace { width: calc(100% - 32px); }
