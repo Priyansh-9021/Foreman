@@ -7,6 +7,7 @@ from celery import Celery, Task
 from langchain_core.runnables import Runnable
 
 from foreman.approvals import escalate_to_human
+from foreman.events import _emit_event, _task_events
 from foreman.supervisor import SupervisorInput, SupervisorResult, _serialize_result
 
 
@@ -38,21 +39,29 @@ def task_queue(
     if supervisor is not None:
         @app.task(name=RUN_TASK, shared=False, bind=True)
         def run_task(job: Task, task: str) -> dict[str, Any]:
-            if not isinstance(task, str) or not task.strip():
-                raise ValueError("A queued task must be nonempty text.")
-            task_id = UUID(job.request.id) if database_url is not None else None
-            result = _serialize_result(supervisor.invoke({"task": task}))
-            if task_id is not None and database_url is not None and result["outcome"]["status"] in (
-                "approval_required", "escalation_required"
-            ):
-                approval_id = escalate_to_human(
-                    database_url,
-                    task_id=task_id,
-                    approval_id=uuid5(task_id, "foreman.initial_approval"),
-                    prompt=task,
-                    result=result,
-                )
-                result = {**result, "approval_id": str(approval_id)}
-            return result
+            with _task_events(job.request.id):
+                try:
+                    if not isinstance(task, str) or not task.strip():
+                        raise ValueError("A queued task must be nonempty text.")
+                    task_id = UUID(job.request.id) if database_url is not None else None
+                    _emit_event("task.status", status="running")
+                    result = _serialize_result(supervisor.invoke({"task": task}))
+                    status = result["outcome"]["status"]
+                    if task_id is not None and database_url is not None and status in (
+                        "approval_required", "escalation_required"
+                    ):
+                        approval_id = escalate_to_human(
+                            database_url,
+                            task_id=task_id,
+                            approval_id=uuid5(task_id, "foreman.initial_approval"),
+                            prompt=task,
+                            result=result,
+                        )
+                        return {**result, "approval_id": str(approval_id)}
+                except Exception:
+                    _emit_event("task.status", status="failed")
+                    raise
+                _emit_event("task.status", status=status)
+                return result
 
     return app

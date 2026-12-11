@@ -14,6 +14,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing_extensions import TypedDict
 
+from foreman.events import _emit_event, _worker_events
 from foreman.worker import WorkerInput, WorkerOutcome, WorkerResult, _WorkerResume
 
 
@@ -131,6 +132,7 @@ def supervisor_route(
         if not isinstance(task, str) or not task.strip():
             raise ValueError("A supervisor task must be nonempty text.")
 
+        _emit_event("supervisor.routing")
         if planner is None:
             return _escalate_routing("No workers are registered.")
 
@@ -144,6 +146,7 @@ def supervisor_route(
             return _escalate_routing(reason, confidence=plan.confidence)
 
         assignments = [TaskAssignment(worker=item.worker, task=item.task) for item in plan.assignments]
+        _emit_event("supervisor.planned", workers=[item["worker"] for item in assignments])
         return Command(
             update={"assignments": assignments, "routing_confidence": plan.confidence, "subtasks": []},
             goto="delegate",
@@ -158,12 +161,14 @@ def supervisor_route(
         worker_input = WorkerInput(task=assignment["task"])
         if paused_worker is not None:
             worker_input = WorkerInput(resume=paused_worker)
-        result = registered[worker_name].agent.invoke(worker_input)
+        with _worker_events(worker_name):
+            result = registered[worker_name].agent.invoke(worker_input)
+            worker_outcome = result["outcome"]
+            _emit_event("worker.finished", status=worker_outcome.status, output=worker_outcome.output)
         subtask = SubtaskResult(**assignment, result=result)
         subtasks = [*state["subtasks"], subtask]
 
         confidence = state["routing_confidence"]
-        worker_outcome = result["outcome"]
         if worker_outcome.status == "approval_required":
             outcome = SupervisorOutcome("approval_required", confidence, f"Worker {worker_name!r} requested approval.")
         elif worker_outcome.status == "blocked":

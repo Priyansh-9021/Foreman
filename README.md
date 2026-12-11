@@ -211,8 +211,33 @@ print(receipt.status, receipt.pending_approval_id)
 
 Tool approval resumes the saved worker transcript, runs the approved batch, and continues the remaining assignments. If another action needs approval, the receipt includes its new ID. Pass `decision="rejected"` to end the task, or pass `human_resolution="…"` with `decision="approved"` to close a handoff with no tool action. PostgreSQL records the decision before execution. Repeating the same decision reads the current task state. A process crash during execution can leave the task marked `running` for inspection.
 
+## Stream task events
+
+Start Valkey and install the backend dependencies. Set the same `VALKEY_URL` in the API, Celery worker, and approval-resume processes to enable publication.
+
+```powershell
+docker compose up -d --wait valkey
+.\.venv\Scripts\python.exe -m pip install -e ./backend
+$env:VALKEY_URL = 'redis://127.0.0.1:6379/0'
+.\.venv\Scripts\python.exe -m uvicorn foreman.api:app --host 127.0.0.1 --port 8000
+```
+
+Generate a UUID and subscribe before sending the job. Use `GET /tasks/{task_id}/events` for server-sent events or `/tasks/{task_id}/events/ws` for WebSocket. This example opens the SSE connection in another PowerShell terminal.
+
+```powershell
+$taskId = [guid]::NewGuid().ToString()
+Write-Output $taskId
+curl.exe -N "http://127.0.0.1:8000/tasks/$taskId/events"
+```
+
+After `stream.ready`, use that UUID as the Celery job ID with `task_queue().send_task(RUN_TASK, args=[prompt], task_id=task_id)`. Each event carries its type, task UUID, UTC timestamp, optional worker name, and data. Event types cover task status, supervisor routing and plans, worker progress and output, tool names and result status, and approval IDs and decisions. SSE uses named events. WebSocket sends the same events as JSON.
+
+Both transports send an idle heartbeat. On a Valkey subscription failure, SSE sends `stream.error` and ends the response, while WebSocket closes with code `1013`. Valkey Pub/Sub delivers events only to connected subscribers. Read stored task and approval state separately when reconnecting. [Valkey delivery semantics](https://valkey.io/topics/pubsub/#delivery-semantics)
+
+The example API binds to localhost. Mount the event routes behind task authorization for a shared deployment.
+
 ## Aiven connections
 
-To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
+To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on `VALKEY_URL` and both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
 
 When both data services run on Aiven, start just the local model server with `docker compose up -d --wait ollama`.

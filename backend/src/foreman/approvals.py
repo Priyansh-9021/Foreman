@@ -9,6 +9,7 @@ import psycopg
 from langchain_core.runnables import Runnable
 from psycopg.types.json import Jsonb
 
+from foreman.events import _emit_event, _task_events
 from foreman.supervisor import (
     SupervisorInput,
     SupervisorResult,
@@ -71,6 +72,9 @@ def escalate_to_human(
             SET status = 'awaiting_approval', result = %s, updated_at = now()
             WHERE id = %s
         """, (Jsonb(result), task_id))
+    with _task_events(task_id):
+        _emit_event("approval.requested", approval_id=str(approval_id))
+        _emit_event("task.status", status="awaiting_approval")
     return approval_id
 
 
@@ -160,30 +164,35 @@ def resume_after_approval(
             UPDATE foreman.tasks SET status = %s, result = %s, updated_at = now() WHERE id = %s
         """, (status, Jsonb(snapshot) if snapshot is not None else None, task_id))
 
-    if resume is None or supervisor is None:
-        return ResumeResult(task_id, status, snapshot)
+    with _task_events(task_id):
+        _emit_event("approval.decided", approval_id=str(approval_id), decision=decision)
+        _emit_event("task.status", status=status)
+        if resume is None or supervisor is None:
+            return ResumeResult(task_id, status, snapshot)
 
-    # Commit the claim before invoking tools. Only the caller that made the decision reaches this point.
-    try:
-        result = _serialize_result(supervisor.invoke({"resume": resume}))
-        outcome = result["outcome"]["status"]
-        if outcome == "completed":
-            _finish_running_task(database_url, task_id, "completed", result)
-            return ResumeResult(task_id, "completed", result)
-        next_id = escalate_to_human(
-            database_url,
-            task_id=task_id,
-            approval_id=uuid5(approval_id, "foreman.next_approval"),
-            prompt=prompt,
-            result=result,
-        )
-        return ResumeResult(task_id, "awaiting_approval", result, next_id)
-    except Exception as error:
+        # Commit the claim before invoking tools. Only the caller that made the decision reaches this point.
         try:
-            _finish_running_task(database_url, task_id, "failed", snapshot)
-        except Exception as write_error:
-            error.add_note(f"Could not record the failed task: {write_error}")
-        raise
+            result = _serialize_result(supervisor.invoke({"resume": resume}))
+            if result["outcome"]["status"] == "completed":
+                _finish_running_task(database_url, task_id, "completed", result)
+                _emit_event("task.status", status="completed")
+                return ResumeResult(task_id, "completed", result)
+            next_id = escalate_to_human(
+                database_url,
+                task_id=task_id,
+                approval_id=uuid5(approval_id, "foreman.next_approval"),
+                prompt=prompt,
+                result=result,
+            )
+            return ResumeResult(task_id, "awaiting_approval", result, next_id)
+        except Exception as error:
+            try:
+                _finish_running_task(database_url, task_id, "failed", snapshot)
+            except Exception as write_error:
+                error.add_note(f"Could not record the failed task: {write_error}")
+            else:
+                _emit_event("task.status", status="failed")
+            raise
 
 
 def _finish_running_task(
