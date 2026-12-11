@@ -2,17 +2,23 @@
 
 from dataclasses import asdict
 from typing import Any
+from uuid import UUID, uuid5
 
-from celery import Celery
+from celery import Celery, Task
 from langchain_core.runnables import Runnable
 
+from foreman.approvals import escalate_to_human
 from foreman.supervisor import SupervisorInput, SupervisorResult
 
 
 RUN_TASK = "foreman.run_task"
 
 
-def task_queue(supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None) -> Celery:
+def task_queue(
+    supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None,
+    *,
+    database_url: str | None = None,
+) -> Celery:
     """Create a Celery app, with a supervisor task when used by a worker."""
     app = Celery(
         "foreman",
@@ -31,11 +37,24 @@ def task_queue(supervisor: Runnable[SupervisorInput, SupervisorResult] | None = 
     )
 
     if supervisor is not None:
-        @app.task(name=RUN_TASK, shared=False)
-        def run_task(task: str) -> dict[str, Any]:
+        @app.task(name=RUN_TASK, shared=False, bind=True)
+        def run_task(job: Task, task: str) -> dict[str, Any]:
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("A queued task must be nonempty text.")
-            return _serialize_result(supervisor.invoke({"task": task}))
+            task_id = UUID(job.request.id) if database_url is not None else None
+            result = _serialize_result(supervisor.invoke({"task": task}))
+            if task_id is not None and database_url is not None and result["outcome"]["status"] in (
+                "approval_required", "escalation_required"
+            ):
+                approval_id = escalate_to_human(
+                    database_url,
+                    task_id=task_id,
+                    approval_id=uuid5(task_id, "foreman.initial_approval"),
+                    prompt=task,
+                    result=result,
+                )
+                result = {**result, "approval_id": str(approval_id)}
+            return result
 
     return app
 
