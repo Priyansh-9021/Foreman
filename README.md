@@ -177,6 +177,20 @@ print(payload["outcome"]["status"])
 
 Both processes read `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` from the process environment. The defaults use local Valkey databases `0` and `1`. The queue accepts JSON and returns the supervisor outcome, assignments, and worker transcripts as JSON. This includes pending approval calls. A worker acknowledges a job before running the supervisor, and supervisor exceptions become failed Celery jobs. [Celery Redis transport](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html) · [Celery task acknowledgements](https://docs.celeryq.dev/en/stable/userguide/tasks.html)
 
+## Persist a human review request
+
+After initializing PostgreSQL, pass the database URL to the Celery worker entry point above. Use Celery's default UUID job IDs so the same ID can identify the task in PostgreSQL.
+
+```python
+import os
+
+app = task_queue(supervisor, database_url=os.environ["DATABASE_URL"])
+```
+
+When the supervisor returns `approval_required` or `escalation_required`, the worker calls `escalate_to_human` and adds the approval ID to the Celery result. PostgreSQL saves the pending approval and the `awaiting_approval` task snapshot in one transaction. The reason describes the handoff. For tool review, the action includes the paused worker and its gated calls, while the task snapshot holds the full plan and transcripts. A handoff for low confidence or a blocked worker has no action.
+
+You can also call the function with a serialized supervisor result and a UUID for the approval. Reuse the approval ID to recover the original request without changing its action, task snapshot, or decision. Use a new approval ID when the task is running and reaches a later handoff. Celery reports a failed job if approval storage raises an error.
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)

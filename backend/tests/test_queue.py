@@ -2,6 +2,7 @@ import json
 import os
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4, uuid5
 
 from langchain_core.messages import AIMessage, HumanMessage, messages_from_dict
 from langchain_core.runnables import Runnable
@@ -81,6 +82,58 @@ class TaskQueueTests(unittest.TestCase):
         self.assertEqual(second_app.tasks[RUN_TASK].apply(args=("Second task",)).result["outcome"]["reason"], "Second worker")
         first.invoke.assert_called_once_with({"task": "First task"})
         second.invoke.assert_called_once_with({"task": "Second task"})
+
+    def test_persists_both_kinds_of_handoff_when_database_is_configured(self):
+        database_url = "postgresql://foreman@127.0.0.1:5432/foreman"
+        task_id = uuid4()
+        approval_id = uuid5(task_id, "foreman.initial_approval")
+        prompt = "Review the notes."
+        supervisor = Mock(spec=Runnable)
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+
+        for status in ("approval_required", "escalation_required"):
+            with self.subTest(status=status), patch("foreman.queue.escalate_to_human", return_value=approval_id) as save:
+                supervisor.invoke.return_value = SupervisorResult(
+                    assignments=[], subtasks=[], outcome=SupervisorOutcome(status, reason="Human review needed.")
+                )
+                payload = task.apply(args=(prompt,), task_id=str(task_id), throw=True).result
+
+                save.assert_called_once_with(
+                    database_url,
+                    task_id=task_id,
+                    approval_id=approval_id,
+                    prompt=prompt,
+                    result={"assignments": [], "subtasks": [], "outcome": payload["outcome"]},
+                )
+                self.assertEqual(payload["approval_id"], str(approval_id))
+
+    def test_completed_task_skips_approval_storage(self):
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.return_value = SupervisorResult(
+            assignments=[], subtasks=[], outcome=SupervisorOutcome("completed")
+        )
+        task = task_queue(supervisor, database_url="postgresql://localhost/foreman").tasks[RUN_TASK]
+
+        with patch("foreman.queue.escalate_to_human") as save:
+            result = task.apply(args=("Review the notes.",), throw=True).result
+
+        self.assertEqual(result["outcome"]["status"], "completed")
+        self.assertNotIn("approval_id", result)
+        save.assert_not_called()
+
+    def test_database_failure_fails_the_queue_job(self):
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.return_value = SupervisorResult(
+            assignments=[], subtasks=[], outcome=SupervisorOutcome("escalation_required", reason="Needs review.")
+        )
+        task = task_queue(supervisor, database_url="postgresql://localhost/foreman").tasks[RUN_TASK]
+
+        with patch("foreman.queue.escalate_to_human", side_effect=RuntimeError("Database unavailable")):
+            result = task.apply(args=("Review the notes.",))
+
+        self.assertTrue(result.failed())
+        self.assertEqual(str(result.result), "Database unavailable")
+        supervisor.invoke.assert_called_once()
 
     def test_rejects_invalid_task_payloads_before_calling_the_supervisor(self):
         supervisor = Mock(spec=Runnable)
