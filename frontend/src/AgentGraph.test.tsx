@@ -2,6 +2,8 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentType, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentGraph } from './AgentGraph'
+import { EventTimeline } from './EventTimeline'
+import { FIRST_TASK, OTHER_TASK, TestEventSource } from './test-event-source'
 
 const { setViewport } = vi.hoisted(() => ({ setViewport: vi.fn() }))
 
@@ -28,34 +30,6 @@ vi.mock('@xyflow/react', () => ({
     </>
   ),
 }))
-
-const FIRST_TASK = '11111111-1111-4111-8111-111111111111'
-const OTHER_TASK = '22222222-2222-4222-8222-222222222222'
-
-class TestEventSource extends EventTarget {
-  static connections: TestEventSource[] = []
-  static CLOSED = 2
-  readyState = 0
-  onerror: (() => void) | null = null
-  close = vi.fn()
-
-  constructor(readonly url: string) {
-    super()
-    TestEventSource.connections.push(this)
-  }
-
-  send(type: string, {
-    taskId = FIRST_TASK,
-    worker = null,
-    data = {},
-  }: { taskId?: string; worker?: string | null; data?: unknown } = {}) {
-    act(() => {
-      this.dispatchEvent(new MessageEvent(type, {
-        data: JSON.stringify({ type, task_id: taskId, worker, data }),
-      }))
-    })
-  }
-}
 
 function agent(name: string, status: string) {
   return screen.getByRole('group', { name: `${name}, ${status}` })
@@ -199,5 +173,33 @@ describe('AgentGraph', () => {
 
     unmount()
     expect(second.close).toHaveBeenCalledOnce()
+  })
+
+  it('shares the stream with a timeline and closes it when the last panel leaves', () => {
+    function Panels({ showGraph }: { showGraph: boolean }) {
+      return (
+        <>
+          {showGraph && <AgentGraph taskId={FIRST_TASK} />}
+          <EventTimeline taskId={FIRST_TASK} />
+        </>
+      )
+    }
+
+    const { rerender, unmount } = render(<Panels showGraph />)
+    const [source] = TestEventSource.connections
+    expect(TestEventSource.connections).toHaveLength(1)
+
+    source.send('stream.ready')
+    source.send('worker.started', { worker: 'editor' })
+    expect(agent('editor', 'Working')).toBeTruthy()
+    expect(screen.getByText('Worker started')).toBeTruthy()
+
+    rerender(<Panels showGraph={false} />)
+    expect(source.close).not.toHaveBeenCalled()
+    source.send('worker.finished', { worker: 'editor', data: { status: 'completed' } })
+    expect(screen.getByText('Worker completed')).toBeTruthy()
+
+    unmount()
+    expect(source.close).toHaveBeenCalledOnce()
   })
 })

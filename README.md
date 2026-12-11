@@ -236,7 +236,7 @@ Both transports send an idle heartbeat. On a Valkey subscription failure, SSE se
 
 The example API binds to localhost. Mount the event routes behind task authorization for a shared deployment.
 
-## Watch the agent graph
+## Watch task activity
 
 Use Node.js 24.15 or newer on the Node 24 line, or Node.js 26 or newer. Start the FastAPI server and the Celery worker with Valkey events enabled as shown above, then start the React app.
 
@@ -247,6 +247,8 @@ npm run dev
 ```
 
 Open [Foreman on localhost](http://localhost:5173), enter a task UUID, and select **Watch task**. You can also open the graph with `?task=<uuid>`. Once the graph shows **Live**, enqueue the job with that UUID. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs. When the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies the SSE route to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
+
+The **Event timeline** uses the same connection as the graph. It shows the last 100 received updates for the selected task in arrival order, including tool success or failure and expandable worker output. Scroll up to read earlier events and select **Jump to latest** to follow new ones again. Events published while you were disconnected are unavailable in the timeline.
 
 From the frontend directory, run `npm test` for the unit tests and `npm run build` for type checking and a production build.
 
