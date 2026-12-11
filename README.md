@@ -118,6 +118,22 @@ The worker executes allowed calls and passes their results back to the model. A 
 
 Tool execution uses LangChain's synchronous `invoke` interface. Tool failures raised by the tool propagate to the caller.
 
+## Route a task to specialists
+
+Give `supervisor_route` a planning model and a map of worker names to agents and capability descriptions. The supervisor validates the model's structured plan, then invokes each specialist in order with its own task.
+
+```python
+from foreman.supervisor import WorkerSpec, supervisor_route
+
+supervisor = supervisor_route(llm_client(), {
+    "text_analyst": WorkerSpec(worker, "Analyze text and count words."),
+})
+result = supervisor.invoke({"task": "Count the words in 'ready to begin'."})
+print(result["outcome"].status)
+```
+
+The defaults allow four subtasks with a minimum model-reported routing confidence of `0.7`. `result["assignments"]` contains the validated plan. `result["subtasks"]` contains each attempted assignment and its full worker result. The supervisor stops on `approval_required` or `escalation_required` and preserves the plan and results collected so far. Approval calls and their transcript are available in the affected worker's result. [LangGraph control flow](https://docs.langchain.com/oss/python/langgraph/graph-api#command)
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
