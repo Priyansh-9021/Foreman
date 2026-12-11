@@ -1,8 +1,9 @@
 """LangGraph worker for a single delegated task."""
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, TypedDict, cast
+from typing import Literal, cast
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -17,6 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
+from typing_extensions import TypedDict
 
 from foreman.tools import ToolSpec
 
@@ -29,8 +31,14 @@ class WorkerOutcome:
     pending_tool_calls: tuple[ToolCall, ...] = ()
 
 
-class WorkerInput(TypedDict):
+class _WorkerResume(TypedDict):
+    messages: list[AnyMessage]
+    approved_calls: tuple[ToolCall, ...]
+
+
+class WorkerInput(TypedDict, total=False):
     task: str
+    resume: _WorkerResume
 
 
 class WorkerResult(TypedDict):
@@ -38,8 +46,9 @@ class WorkerResult(TypedDict):
     outcome: WorkerOutcome
 
 
-class _WorkerState(WorkerInput, WorkerResult):
-    pass
+class _WorkerState(WorkerInput, total=False):
+    messages: list[AnyMessage]
+    outcome: WorkerOutcome
 
 
 def worker_agent(
@@ -61,6 +70,20 @@ def worker_agent(
     ) -> Command[Literal["tools", "__end__"]]:
         messages = state.get("messages")
         if messages is None:
+            resume = state.get("resume")
+            if resume is not None:
+                saved = resume["messages"]
+                if not saved or not isinstance(saved[-1], AIMessage):
+                    raise ValueError("The paused worker must end with a tool request.")
+                paused = _decide(saved[-1], saved[:-1], registered, max_tool_calls)
+                if (
+                    paused is None
+                    or paused.status != "approval_required"
+                    or json.dumps(paused.pending_tool_calls, sort_keys=True)
+                    != json.dumps(resume["approved_calls"], sort_keys=True)
+                ):
+                    raise ValueError("The saved tool batch no longer matches its approval.")
+                return Command(update={"messages": saved}, goto="tools")
             task = state.get("task")
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("A worker task must be nonempty text.")
