@@ -134,6 +134,49 @@ print(result["outcome"].status)
 
 The defaults allow four subtasks with a minimum model-reported routing confidence of `0.7`. `result["assignments"]` contains the validated plan. `result["subtasks"]` contains each attempted assignment and its full worker result. The supervisor stops on `approval_required` or `escalation_required` and preserves the plan and results collected so far. Approval calls and their transcript are available in the affected worker's result. [LangGraph control flow](https://docs.langchain.com/oss/python/langgraph/graph-api#command)
 
+## Queue a task
+
+Start Valkey and reinstall the backend from the repository root in PowerShell.
+
+```powershell
+docker compose up -d --wait valkey
+.\.venv\Scripts\python.exe -m pip install -e ./backend
+```
+
+Create a worker entry point such as `foreman_worker.py` that supplies its configured supervisor. For example, this worker uses one specialist to summarize text.
+
+```python
+from foreman.llm import llm_client
+from foreman.queue import task_queue
+from foreman.supervisor import WorkerSpec, supervisor_route
+from foreman.tools import tool_registry
+from foreman.worker import worker_agent
+
+model = llm_client()
+summarizer = worker_agent(model, tool_registry(), instructions="Summarize the supplied text.")
+supervisor = supervisor_route(model, {"summarizer": WorkerSpec(summarizer, "Summarizes supplied text.")})
+app = task_queue(supervisor)
+```
+
+For a local smoke test, start a single-process worker in another terminal. Use a Linux runtime for deployment. [Celery worker guide](https://docs.celeryq.dev/en/stable/userguide/workers.html) · [Celery platform support](https://docs.celeryq.dev/en/stable/faq.html#does-celery-support-windows)
+
+```powershell
+.\.venv\Scripts\python.exe -m celery -A foreman_worker:app worker --pool=solo --loglevel=INFO
+```
+
+The producer publishes a task through the same queue. Celery assigns a job ID and stores its result in Valkey.
+
+```python
+from foreman.queue import RUN_TASK, task_queue
+
+job = task_queue().send_task(RUN_TASK, args=["Summarize this note. The handoff is ready for review."])
+print(job.id)
+payload = job.get(timeout=120)
+print(payload["outcome"]["status"])
+```
+
+Both processes read `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` from the process environment. The defaults use local Valkey databases `0` and `1`. The queue accepts JSON and returns the supervisor outcome, assignments, and worker transcripts as JSON. This includes pending approval calls. A worker acknowledges a job before running the supervisor, and supervisor exceptions become failed Celery jobs. [Celery Redis transport](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html) · [Celery task acknowledgements](https://docs.celeryq.dev/en/stable/userguide/tasks.html)
+
 ## Aiven connections
 
 To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
