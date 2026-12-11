@@ -1,0 +1,102 @@
+import json
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+from langchain_core.messages import AIMessage, HumanMessage, messages_from_dict
+from langchain_core.runnables import Runnable
+
+from foreman.queue import RUN_TASK, task_queue
+from foreman.supervisor import SupervisorOutcome, SupervisorResult
+from foreman.worker import WorkerOutcome
+
+
+class TaskQueueTests(unittest.TestCase):
+    def test_configures_local_valkey_and_json(self):
+        with patch.dict(os.environ, {"CELERY_BROKER_URL": "", "CELERY_RESULT_BACKEND": ""}):
+            app = task_queue()
+            self.assertEqual(app.conf.broker_url, "redis://127.0.0.1:6379/0")
+            self.assertEqual(app.conf.result_backend, "redis://127.0.0.1:6379/1")
+
+        self.assertEqual(app.conf.task_default_queue, "foreman")
+        self.assertEqual(app.conf.accept_content, ["json"])
+        self.assertEqual(app.conf.task_serializer, "json")
+        self.assertEqual(app.conf.result_serializer, "json")
+        self.assertTrue(app.conf.task_track_started)
+        self.assertFalse(app.conf.task_acks_late)
+
+    def test_uses_celery_environment_urls_for_tls(self):
+        broker = "rediss://default:example@valkey.example.test:12000/0?ssl_cert_reqs=required"
+        backend = "rediss://default:example@valkey.example.test:12000/1?ssl_cert_reqs=required"
+        with patch.dict(os.environ, {"CELERY_BROKER_URL": broker, "CELERY_RESULT_BACKEND": backend}):
+            app = task_queue()
+            self.assertEqual(app.conf.broker_url, broker)
+            self.assertEqual(app.conf.result_backend, backend)
+
+    def test_serializes_the_plan_and_pending_approval_transcript(self):
+        pending = {
+            "name": "publish_draft",
+            "args": {"draft": "Example"},
+            "id": "draft-1",
+            "type": "tool_call",
+        }
+        transcript = [HumanMessage("Publish the draft."), AIMessage(content="", tool_calls=[pending])]
+        assignment = {"worker": "editor", "task": "Publish the draft."}
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.return_value = SupervisorResult(
+            assignments=[assignment, {"worker": "reviewer", "task": "Review the notes."}],
+            outcome=SupervisorOutcome("approval_required", 0.9, "Editor requested approval."),
+            subtasks=[{
+                **assignment,
+                "result": {
+                    "outcome": WorkerOutcome("approval_required", pending_tool_calls=(pending,)),
+                    "messages": transcript,
+                },
+            }],
+        )
+        app = task_queue(supervisor)
+
+        payload = app.tasks[RUN_TASK].apply(args=("Publish and review.",), throw=True).result
+        restored = json.loads(json.dumps(payload))
+
+        supervisor.invoke.assert_called_once_with({"task": "Publish and review."})
+        self.assertEqual(restored["outcome"]["status"], "approval_required")
+        self.assertEqual(restored["assignments"], supervisor.invoke.return_value["assignments"])
+        worker = restored["subtasks"][0]["result"]
+        self.assertEqual(worker["outcome"]["pending_tool_calls"], [pending])
+        self.assertEqual(messages_from_dict(worker["messages"]), transcript)
+
+    def test_registers_the_task_only_on_its_worker_app(self):
+        first, second = Mock(spec=Runnable), Mock(spec=Runnable)
+        first.invoke.return_value = SupervisorResult(
+            assignments=[], subtasks=[], outcome=SupervisorOutcome("escalation_required", reason="First worker")
+        )
+        second.invoke.return_value = SupervisorResult(
+            assignments=[], subtasks=[], outcome=SupervisorOutcome("escalation_required", reason="Second worker")
+        )
+        first_app, second_app, producer = task_queue(first), task_queue(second), task_queue()
+
+        self.assertNotIn(RUN_TASK, producer.tasks)
+        self.assertEqual(first_app.tasks[RUN_TASK].apply(args=("First task",)).result["outcome"]["reason"], "First worker")
+        self.assertEqual(second_app.tasks[RUN_TASK].apply(args=("Second task",)).result["outcome"]["reason"], "Second worker")
+        first.invoke.assert_called_once_with({"task": "First task"})
+        second.invoke.assert_called_once_with({"task": "Second task"})
+
+    def test_rejects_invalid_task_payloads_before_calling_the_supervisor(self):
+        supervisor = Mock(spec=Runnable)
+        task = task_queue(supervisor).tasks[RUN_TASK]
+
+        for payload in ("", "  ", {"task": "unexpected"}):
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, "nonempty text"):
+                task.apply(args=(payload,), throw=True)
+        supervisor.invoke.assert_not_called()
+
+    def test_supervisor_errors_propagate_without_retrying_the_job(self):
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.side_effect = RuntimeError("Supervisor failed")
+        task = task_queue(supervisor).tasks[RUN_TASK]
+
+        with self.assertRaisesRegex(RuntimeError, "Supervisor failed"):
+            task.apply(args=("Review the notes.",), throw=True)
+
+        supervisor.invoke.assert_called_once_with({"task": "Review the notes."})
