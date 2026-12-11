@@ -29,12 +29,41 @@ button { cursor: pointer; }
 .site-header__inner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px;
   width: min(100% - 80px, 1144px);
   min-height: 68px;
   margin-inline: auto;
+}
+
+.site-header__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-family: 'Instrument Serif', Georgia, serif;
   font-size: 1.625rem;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.site-nav a {
+  padding: 8px 9px;
+  border-radius: 7px;
+  color: #5c6042;
+  font-size: 0.8125rem;
+  font-weight: 620;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.site-nav a:hover,
+.site-nav a[aria-current='page'] {
+  background: #eae8d6;
+  color: #3f4a1f;
 }
 
 .site-mark {
@@ -148,6 +177,8 @@ button { cursor: pointer; }
   .workspace { width: calc(100% - 32px); }
 
   .site-header__inner { min-height: 58px; }
+  .site-header__brand { gap: 6px; }
+  .site-nav a { padding-inline: 6px; font-size: 0.75rem; }
   .workspace { padding-top: 30px; }
   .task-form input { font-size: 1rem; }
 }

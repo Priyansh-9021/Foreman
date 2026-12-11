@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from foreman.memory import MemoryMatch, SaveMemory, SearchMemories, memory_store
+from foreman.memory import MemoryCursor, MemoryMatch, SaveMemory, SearchMemories, memory_store
 
 
 class MemoryStoreTests(unittest.TestCase):
@@ -54,7 +54,18 @@ class MemoryStoreTests(unittest.TestCase):
         statement, params = self.cursor.execute.call_args.args
         self.assertIn("task_id IS NULL AND %s::uuid IS NULL", statement)
         self.assertIn("ORDER BY created_at DESC, id", statement)
-        self.assertEqual(params, (None, None, 3))
+        self.assertEqual(params, (None, None, None, None, None, None, 3))
+
+    def test_recent_cursor_preserves_the_database_order_when_timestamps_tie(self):
+        task_id = uuid4()
+        cursor = MemoryCursor(datetime.now(timezone.utc), uuid4())
+        self.cursor.execute.return_value.fetchall.return_value = []
+
+        memory_store(self.database_url, SearchMemories(task_id=task_id, limit=3, before=cursor))
+
+        statement, params = self.cursor.execute.call_args.args
+        self.assertIn("created_at < %s OR (created_at = %s AND id > %s)", statement)
+        self.assertEqual(params, (task_id, task_id, cursor.created_at, cursor.created_at, cursor.created_at, cursor.id, 3))
 
     def test_searches_task_vectors_by_model_and_dimension_in_the_extension_schema(self):
         request = SearchMemories(task_id=uuid4(), embedding=[1, 0], embedding_model="test", limit=2)
@@ -79,6 +90,9 @@ class MemoryStoreTests(unittest.TestCase):
             SearchMemories(embedding_model="test"),
             SearchMemories(embedding=[], embedding_model="test"),
             SearchMemories(embedding=[float("nan")], embedding_model="test"),
+            SearchMemories(
+                embedding=[1], embedding_model="test", before=MemoryCursor(datetime.now(timezone.utc), uuid4())
+            ),
             SearchMemories(limit=0),
             SearchMemories(limit=True),
         )

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from math import isfinite
-from typing import TypeAlias
+from typing import TypeAlias, overload
 from uuid import UUID, uuid4
 
 import psycopg
@@ -27,7 +27,8 @@ _RECENT = """
     SELECT id, task_id, content, metadata, embedding_model, created_at,
            NULL::double precision AS distance
     FROM foreman.memories
-    WHERE (task_id IS NULL AND %s::uuid IS NULL) OR task_id = %s
+    WHERE ((task_id IS NULL AND %s::uuid IS NULL) OR task_id = %s)
+      AND (%s::timestamptz IS NULL OR created_at < %s OR (created_at = %s AND id > %s))
     ORDER BY created_at DESC, id
     LIMIT %s
 """
@@ -62,6 +63,12 @@ class SaveMemory:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryCursor:
+    created_at: datetime
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class SearchMemories:
     """Read one task's memories, or shared memories when task_id is omitted."""
 
@@ -69,6 +76,7 @@ class SearchMemories:
     embedding: Sequence[float] | None = None
     embedding_model: str | None = None
     limit: int = 10
+    before: MemoryCursor | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +88,14 @@ class MemoryMatch:
     embedding_model: str | None
     created_at: datetime
     distance: float | None
+
+
+@overload
+def memory_store(database_url: str, request: SaveMemory) -> UUID: ...
+
+
+@overload
+def memory_store(database_url: str, request: SearchMemories) -> list[MemoryMatch]: ...
 
 
 def memory_store(
@@ -126,6 +142,8 @@ def _search(
 ) -> list[MemoryMatch]:
     if type(request.limit) is not int or request.limit <= 0:
         raise ValueError("The memory search limit must be a positive integer.")
+    if embedding is not None and request.before is not None:
+        raise ValueError("A memory cursor is only supported when browsing recent memories.")
 
     scope = (request.task_id, request.task_id)
     with (
@@ -133,7 +151,11 @@ def _search(
         connection.cursor(row_factory=class_row(MemoryMatch)) as cursor,
     ):
         if embedding is None:
-            return cursor.execute(_RECENT, (*scope, request.limit)).fetchall()
+            before = request.before
+            timestamp, identifier = (before.created_at, before.id) if before else (None, None)
+            return cursor.execute(
+                _RECENT, (*scope, timestamp, timestamp, timestamp, identifier, request.limit)
+            ).fetchall()
 
         schema = _vector_schema(connection)
         nearest = _NEAREST.format(

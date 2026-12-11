@@ -1,5 +1,5 @@
 import { ArrowRight, Workflow, X } from 'lucide-react'
-import { StrictMode, useState } from 'react'
+import { StrictMode, useState, useSyncExternalStore } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
@@ -7,6 +7,7 @@ import '@fontsource/instrument-serif/latin-400.css'
 import { AgentGraph } from './AgentGraph'
 import { ApprovalModal } from './ApprovalModal'
 import { EventTimeline } from './EventTimeline'
+import { MemoryExplorer } from './MemoryExplorer'
 import './site.css'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -18,7 +19,17 @@ function setTaskUrl(taskId: string | null) {
   window.history.replaceState(null, '', url)
 }
 
+function subscribeToView(listener: () => void) {
+  window.addEventListener('hashchange', listener)
+  return () => window.removeEventListener('hashchange', listener)
+}
+
+function isMemoryView() {
+  return window.location.hash === '#memories'
+}
+
 function App() {
+  const showMemory = useSyncExternalStore(subscribeToView, isMemoryView)
   const [taskId, setTaskId] = useState(() => {
     const id = new URLSearchParams(window.location.search).get('task')
     return id && UUID.test(id) ? id.toLowerCase() : null
@@ -43,56 +54,67 @@ function App() {
     <>
       <header className="site-header">
         <div className="site-header__inner">
-          <span className="site-mark" aria-hidden="true"><Workflow size={19} /></span>
-          <span>Foreman</span>
+          <span className="site-header__brand">
+            <span className="site-mark" aria-hidden="true"><Workflow size={19} /></span>
+            <span>Foreman</span>
+          </span>
+          <nav className="site-nav" aria-label="Workspace">
+            <a href="#monitor" aria-current={showMemory ? undefined : 'page'}>Task monitor</a>
+            <a href="#memories" aria-current={showMemory ? 'page' : undefined}>Memories</a>
+          </nav>
         </div>
       </header>
       <main className="workspace">
-        <h1>Task monitor</h1>
-        <form className="task-form" onSubmit={watchTask}>
-          <label htmlFor="task-id">Task ID</label>
-          <div className="task-form__actions">
-            <input
-              id="task-id"
-              name="task"
-              placeholder="Paste a task UUID"
-              value={draft}
-              aria-invalid={invalid}
-              aria-describedby={invalid ? 'task-error' : undefined}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => {
-                setDraft(event.target.value)
-                setInvalid(false)
-              }}
-            />
-            <button className="watch-button" type="submit">
-              Watch task <ArrowRight size={16} aria-hidden="true" />
-            </button>
-            {taskId && (
-              <button
-                className="stop-button"
-                type="button"
-                aria-label="Stop watching"
-                title="Stop watching"
-                onClick={() => {
-                  setTaskId(null)
-                  setTaskUrl(null)
+        <div hidden={showMemory}>
+          <h1>Task monitor</h1>
+          <form className="task-form" onSubmit={watchTask}>
+            <label htmlFor="task-id">Task ID</label>
+            <div className="task-form__actions">
+              <input
+                id="task-id"
+                name="task"
+                placeholder="Paste a task UUID"
+                value={draft}
+                aria-invalid={invalid}
+                aria-describedby={invalid ? 'task-error' : undefined}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => {
+                  setDraft(event.target.value)
+                  setInvalid(false)
                 }}
-              >
-                <X size={17} aria-hidden="true" />
+              />
+              <button className="watch-button" type="submit">
+                Watch task <ArrowRight size={16} aria-hidden="true" />
               </button>
-            )}
-          </div>
-          {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
-        </form>
+              {taskId && (
+                <button
+                  className="stop-button"
+                  type="button"
+                  aria-label="Stop watching"
+                  title="Stop watching"
+                  onClick={() => {
+                    setTaskId(null)
+                    setTaskUrl(null)
+                  }}
+                >
+                  <X size={17} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
+          </form>
+        </div>
         <div key={watchAttempt}>
           <ApprovalModal taskId={taskId} />
-          <div className="task-monitor">
-            <AgentGraph taskId={taskId} />
-            <EventTimeline taskId={taskId} />
+          <div hidden={showMemory}>
+            <div className="task-monitor">
+              <AgentGraph taskId={taskId} />
+              <EventTimeline taskId={taskId} />
+            </div>
           </div>
         </div>
+        {showMemory && <MemoryExplorer taskId={taskId} />}
       </main>
     </>
   )

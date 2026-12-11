@@ -49,7 +49,7 @@ class ApprovalReceipt(BaseModel):
 
 
 def _database_url(request: Request) -> str:
-    database_url = request.app.state.approval_database_url
+    database_url = request.app.state.database_url
     if not database_url:
         raise HTTPException(503, "Set DATABASE_URL on the API to review approvals.")
     return database_url

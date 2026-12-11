@@ -1,4 +1,4 @@
-"""FastAPI transports for live Foreman task events and human review."""
+"""FastAPI routes for Foreman task events, approvals, and memory."""
 
 import os
 from collections.abc import AsyncGenerator
@@ -9,11 +9,13 @@ from anyio import CancelScope, create_task_group
 from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from langchain_core.runnables import Runnable
+from langchain_ollama import OllamaEmbeddings
 from redis.exceptions import RedisError
 from starlette.types import Send
 
 from foreman.approval_api import router as approval_routes
 from foreman.events import TaskEvent, stream_events
+from foreman.memory_api import router as memory_routes
 from foreman.supervisor import SupervisorInput, SupervisorResult
 
 
@@ -79,13 +81,22 @@ def create_app(
     *,
     database_url: str | None = None,
     supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None,
+    memory_embeddings: OllamaEmbeddings | None = None,
 ) -> FastAPI:
     """Create the API with the database and supervisor used by the worker."""
     application = FastAPI(title="Foreman")
-    application.state.approval_database_url = database_url
+    application.state.database_url = database_url
     application.state.approval_supervisor = supervisor
+    application.state.memory_embeddings = memory_embeddings
+    if database_url and memory_embeddings is None:
+        application.state.memory_embeddings = OllamaEmbeddings(
+            base_url=os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434",
+            model=os.getenv("OLLAMA_EMBEDDING_MODEL") or "all-minilm",
+            client_kwargs={"timeout": 30.0},
+        )
     application.include_router(event_routes)
     application.include_router(approval_routes)
+    application.include_router(memory_routes)
     return application
 
 
