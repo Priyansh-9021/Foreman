@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
 import '@fontsource/instrument-serif/latin-400.css'
 import { AgentGraph } from './AgentGraph'
+import { ApprovalModal } from './ApprovalModal'
 import { EventTimeline } from './EventTimeline'
 import './site.css'
 
@@ -85,9 +86,12 @@ function App() {
           </div>
           {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
         </form>
-        <div className="task-monitor" key={watchAttempt}>
-          <AgentGraph taskId={taskId} />
-          <EventTimeline taskId={taskId} />
+        <div key={watchAttempt}>
+          <ApprovalModal taskId={taskId} />
+          <div className="task-monitor">
+            <AgentGraph taskId={taskId} />
+            <EventTimeline taskId={taskId} />
+          </div>
         </div>
       </main>
     </>
