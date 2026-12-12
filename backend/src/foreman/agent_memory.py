@@ -9,10 +9,9 @@ from uuid import UUID, uuid5
 import psycopg
 from httpx import HTTPError
 from langchain_core.messages import HumanMessage
-from langchain_ollama import OllamaEmbeddings
 from ollama import ResponseError
 
-from foreman.llm import _ollama_embeddings
+from foreman.embeddings import EmbeddingUnavailable, MemoryEmbeddings, memory_embeddings
 from foreman.memory import SaveMemory, SearchMemories, _embedding_values, memory_store
 
 
@@ -28,7 +27,7 @@ _MEMORY_GUIDANCE = (
 @dataclass(frozen=True, slots=True)
 class AgentMemory:
     database_url: str
-    embeddings: OllamaEmbeddings
+    embeddings: MemoryEmbeddings
     limit: int
     max_distance: float
     share_results: bool
@@ -84,7 +83,7 @@ class AgentMemory:
         try:
             vector = self.embeddings.embed_query(text) if query else self.embeddings.embed_documents([text])[0]
             return _embedding_values(vector, self.embeddings.model)
-        except (ConnectionError, HTTPError, IndexError, ResponseError, ValueError):
+        except (ConnectionError, EmbeddingUnavailable, HTTPError, IndexError, ResponseError, ValueError):
             _LOGGER.warning("Agent memory embeddings are unavailable.")
             return None
 
@@ -92,7 +91,7 @@ class AgentMemory:
 def agent_memory(
     database_url: str,
     *,
-    embeddings: OllamaEmbeddings | None = None,
+    embeddings: MemoryEmbeddings | None = None,
     limit: int = 3,
     max_distance: float = 1.1,
     share_results: bool = False,
@@ -103,7 +102,7 @@ def agent_memory(
     if not isfinite(max_distance) or max_distance < 0:
         raise ValueError("The agent memory distance must be finite and nonnegative.")
     return AgentMemory(
-        database_url, embeddings if embeddings is not None else _ollama_embeddings(timeout=10.0),
+        database_url, embeddings if embeddings is not None else memory_embeddings(timeout=10.0),
         limit, max_distance, share_results,
     )
 

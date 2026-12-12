@@ -1,29 +1,41 @@
-"""Local Ollama model configuration for Foreman."""
+"""Chat model configuration for Foreman."""
 
 import os
 from math import isfinite
 
-from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_core.language_models import BaseChatModel
+from langchain_groq import ChatGroq
+from langchain_ollama import ChatOllama
 
 
-def _ollama_embeddings(*, timeout: float = 30.0) -> OllamaEmbeddings:
-    return OllamaEmbeddings(
-        base_url=os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434",
-        model=os.getenv("OLLAMA_EMBEDDING_MODEL") or "all-minilm",
-        client_kwargs={"timeout": timeout},
-    )
+def _chat_provider(provider: str | None = None) -> str:
+    selected = provider or os.getenv("FOREMAN_LLM_PROVIDER") or ("groq" if os.getenv("GROQ_API_KEY") else "ollama")
+    if selected not in ("groq", "ollama"):
+        raise ValueError("FOREMAN_LLM_PROVIDER must be 'groq' or 'ollama'.")
+    return selected
 
 
 def llm_client(
     *,
+    provider: str | None = None,
     base_url: str | None = None,
     model: str | None = None,
     timeout: float = 120.0,
-) -> ChatOllama:
-    """Configure an Ollama chat model without contacting the server."""
+) -> BaseChatModel:
+    """Configure the selected chat provider without contacting it."""
     if not isfinite(timeout) or timeout <= 0:
-        raise ValueError("The Ollama timeout must be a positive finite number of seconds.")
+        raise ValueError("The chat timeout must be a positive finite number of seconds.")
 
+    if _chat_provider(provider) == "groq":
+        if not os.getenv("GROQ_API_KEY"):
+            raise ValueError("Set GROQ_API_KEY to use the Groq chat provider.")
+        groq_model = model or os.getenv("GROQ_MODEL") or "openai/gpt-oss-20b"
+        options = {}
+        if groq_model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+            options = {"reasoning_effort": "low", "model_kwargs": {"include_reasoning": False}}
+        if base_url is not None:
+            options["base_url"] = base_url
+        return ChatGroq(model=groq_model, timeout=timeout, **options)
     return ChatOllama(
         base_url=base_url or os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434",
         model=model or os.getenv("OLLAMA_MODEL") or "gpt-oss:20b",

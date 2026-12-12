@@ -6,10 +6,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from httpx import HTTPError
-from langchain_ollama import OllamaEmbeddings
 from ollama import ResponseError
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
 
+from foreman.embeddings import EmbeddingUnavailable, MemoryEmbeddings
 from foreman.memory import MemoryCursor, SearchMemories, memory_store
 from foreman.task_authorization import CurrentUser, require_task_access
 
@@ -81,13 +81,13 @@ def search_memories(body: MemorySearch, request: Request, response: Response, ow
     if body.task_id is not None:
         require_task_access(body.task_id, request, owner_id)
     database_url = _database_url(request)
-    embeddings: OllamaEmbeddings = request.app.state.memory_embeddings
+    embeddings: MemoryEmbeddings = request.app.state.memory_embeddings
     try:
         vector = embeddings.embed_query(body.query)
-    except (ConnectionError, HTTPError, IndexError, ResponseError) as exc:
-        raise HTTPException(503, f"Ollama could not embed the search text using {embeddings.model}.") from exc
+    except (ConnectionError, EmbeddingUnavailable, HTTPError, IndexError, ResponseError) as exc:
+        raise HTTPException(503, f"Could not embed the search text using {embeddings.model}.") from exc
     if not vector or not all(isfinite(value) for value in vector):
-        raise HTTPException(503, "Ollama returned an invalid search vector.")
+        raise HTTPException(503, "The embedding provider returned an invalid search vector.")
 
     matches = memory_store(database_url, SearchMemories(
         task_id=body.task_id,

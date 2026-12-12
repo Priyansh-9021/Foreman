@@ -1,6 +1,6 @@
 # Foreman
 
-Foreman is a multi-agent orchestration system. A LangGraph supervisor delegates work to specialist agents, with Ollama for local inference, PostgreSQL and pgvector for memory, and Valkey for Celery and event delivery. The FastAPI backend will serve a React and Vite frontend.
+Foreman is a multi-agent orchestration system. A LangGraph supervisor delegates work to specialist agents. The React frontend connects to FastAPI, with PostgreSQL and pgvector for memory and Valkey for Celery and event delivery. Chat runs through Groq or a local Ollama instance.
 
 ## Repository layout
 
@@ -22,7 +22,7 @@ Foreman/
 Start Docker Desktop with Linux containers on Windows, then run these commands from the repository root in PowerShell.
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item .env.example .env  # Skip this if you already configured .env.
 docker compose up -d --wait
 ```
 
@@ -62,7 +62,21 @@ With the virtual environment set up, start Ollama and pull `gpt-oss:20b` as show
 .\.venv\Scripts\python.exe -c "from foreman.llm import llm_client; print(llm_client().invoke('Reply with the word ready.').text)"
 ```
 
-`llm_client()` defaults to `gpt-oss:20b` at `http://127.0.0.1:11434`. Set `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in the process environment to use other values, or pass them as `base_url` and `model`. Use `timeout` to override the default HTTP timeout of 120 seconds. The returned `ChatOllama` model supports sync and async calls, token streaming, and tool binding. [LangChain Ollama integration](https://docs.langchain.com/oss/python/integrations/chat/ollama)
+Without a provider setting or Groq key, `llm_client()` uses `gpt-oss:20b` at `http://127.0.0.1:11434`. Set `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in the process environment to use other values, or pass them as `base_url` and `model`. Use `timeout` to override the default HTTP timeout of 120 seconds. [LangChain Ollama integration](https://docs.langchain.com/oss/python/integrations/chat/ollama)
+
+## Use Groq on AWS
+
+Install the backend with `python -m pip install "./backend[aws]"` in both the FastAPI and Celery runtimes. Set these variables in both processes.
+
+```dotenv
+FOREMAN_LLM_PROVIDER=groq
+GROQ_MODEL=openai/gpt-oss-20b
+FOREMAN_EMBEDDING_PROVIDER=fastembed
+```
+
+Inject `GROQ_API_KEY` through your AWS runtime's secret configuration. Leave it out of the frontend and build artifacts. Prompts, recalled memory excerpts, and tool results used by the model go to Groq. The workers execute registered tools, and approval-required calls still pause in Foreman. Configure [Aiven connections](#aiven-connections) and [shared deployment authorization](#authorize-a-shared-deployment) in the same application. [Groq GPT-OSS 20B documentation](https://console.groq.com/docs/model/openai/gpt-oss-20b)
+
+FastEmbed generates memory vectors on CPU with `BAAI/bge-small-en-v1.5`. Set `FASTEMBED_CACHE_PATH` to a writable directory. The first embedding call downloads the model. Warm the cache before serving requests with `python -c 'from foreman.embeddings import memory_embeddings; memory_embeddings().embed_query("warmup")'`. The FastAPI and Celery processes can reuse a cache prepared in their image or mounted at that path. [FastEmbed supported models](https://qdrant.github.io/fastembed/examples/Supported_Models/)
 
 ## Store and search memory
 
@@ -84,7 +98,7 @@ Supply both `embedding` and `embedding_model` to save or search vectors produced
 
 Pass `memory=agent_memory(database_url)` to `supervisor_route`. The supervisor retrieves relevant shared and current-task excerpts for planning. Each specialist retrieves context for its assignment and saves its completed output as the run proceeds, so later specialists can recall it. Results are task-scoped by default. Set `share_results=True` on the memory configuration to make new results available to future tasks through shared memory.
 
-Retrieval uses the same `OLLAMA_EMBEDDING_MODEL` as the Memory Explorer and includes at most three excerpts by default. If embeddings are unavailable, the run continues and completed outputs can still be saved as text. Approval resumes reuse the saved worker transcript for the approved batch and use live retrieval for any subsequent assignments. Use the same supervisor configuration on the worker and API.
+Retrieval uses the same configured embedding provider as the Memory Explorer and includes at most three excerpts by default. If embeddings are unavailable, the run continues and completed outputs can still be saved as text. Approval resumes reuse the saved worker transcript for the approved batch and use live retrieval for any subsequent assignments. Use the same supervisor and embedding configuration on the worker and API.
 
 ## Register agent tools
 
@@ -297,25 +311,24 @@ Watch the task UUID in the browser. **Approval required** opens when a request a
 
 Set `DATABASE_URL` on the API and open **Memories** in the task monitor. Browse shared memories with **Load more**, or select **Watched task** after starting to watch a task. Recent memories appear newest first and include text saved without an embedding.
 
-For semantic search, start Ollama and install the configured embedding model. The default is `all-minilm`.
+For semantic search with local Ollama, pull `all-minilm` or set `OLLAMA_EMBEDDING_MODEL` to another installed model.
 
 ```powershell
 docker compose exec ollama ollama pull all-minilm
 ```
 
-Set `OLLAMA_EMBEDDING_MODEL` on the API to use a different model. Save memories with embeddings generated by that same model and dimension. Search displays up to 20 matches ranked by distance, with lower distances closest to the query. The chat model remains configured independently. [Ollama embeddings](https://docs.ollama.com/capabilities/embeddings)
+With Groq, Foreman defaults to FastEmbed for semantic search. Save memories with the same embedding model and dimension used for search. If you switch models or providers, existing memories remain browsable. Regenerate their vectors with the new model to include them in semantic results. Search displays up to 20 matches ranked by distance. [Ollama embeddings](https://docs.ollama.com/capabilities/embeddings)
 
 ```python
 import os
 
-from langchain_ollama import OllamaEmbeddings
+from foreman.embeddings import memory_embeddings
 from foreman.memory import SaveMemory, memory_store
 
-model = os.getenv("OLLAMA_EMBEDDING_MODEL") or "all-minilm"
-base_url = os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434"
+embeddings = memory_embeddings()
 text = "The approved draft goes to the editorial workspace."
-vector = OllamaEmbeddings(model=model, base_url=base_url).embed_documents([text])[0]
-memory_store(os.environ["DATABASE_URL"], SaveMemory(text, embedding=vector, embedding_model=model))
+vector = embeddings.embed_documents([text])[0]
+memory_store(os.environ["DATABASE_URL"], SaveMemory(text, embedding=vector, embedding_model=embeddings.model))
 ```
 
 ## Authorize a shared deployment
@@ -330,6 +343,6 @@ Tasks created before authorization have no owner and are hidden in shared mode. 
 
 ## Aiven connections
 
-To use Aiven, replace the application URLs in your local `.env` with the service URLs. For PostgreSQL, use `sslmode=verify-full` and set `sslrootcert` to the path of your Aiven project CA. For Valkey, use `rediss://` and set `ssl_cert_reqs=required` on `VALKEY_URL` and both Celery URLs. Keep credentials in your local `.env`. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
+To use Aiven, replace the application URLs in your local `.env` with the service URLs. Set `sslmode=verify-full` on `DATABASE_URL`. Download the project CA from the PostgreSQL service's **Overview** page and set `PGSSLROOTCERT` to its absolute path in the runtime, or pass `sslrootcert` in the URL. Set `VALKEY_URL`, `CELERY_BROKER_URL`, and `CELERY_RESULT_BACKEND` to Aiven Valkey URLs using `rediss://` and `ssl_cert_reqs=required`. All three can use the same URL. `POSTGRES_PORT` and `VALKEY_PORT` configure Docker Compose's local port mappings. [Aiven TLS documentation](https://aiven.io/docs/platform/concepts/tls-ssl-certificates) · [Celery configuration](https://docs.celeryq.dev/en/stable/userguide/configuration.html)
 
-When both data services run on Aiven, start just the local model server with `docker compose up -d --wait ollama`.
+For a local run, load `.env` into the Python processes. Pass `--env-file .env` to Uvicorn. To launch Celery from `.env`, use `python -m dotenv run -- python -m celery -A foreman_worker:app worker --pool=solo --loglevel=INFO`. On AWS, inject the same settings into both processes.
