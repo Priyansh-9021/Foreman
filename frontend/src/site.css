@@ -98,18 +98,55 @@ button { cursor: pointer; }
   line-height: 1;
 }
 
+.task-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+
+.prompt-form,
 .task-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-  gap: 7px;
-  margin-bottom: 26px;
+  gap: 9px;
+  padding: 15px;
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  background: var(--panel-bg);
 }
 
+.prompt-form > label,
 .task-form > label {
   font-size: 0.8125rem;
   font-weight: 650;
 }
+
+.prompt-form textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 9px 11px;
+  resize: vertical;
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.prompt-form textarea::placeholder { color: var(--placeholder); }
+
+.prompt-form__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.prompt-form__status { color: var(--text-muted); font-size: 0.8125rem; }
 
 .task-form__actions {
   display: flex;
@@ -134,7 +171,8 @@ button { cursor: pointer; }
 
 .task-form input[aria-invalid='true'] { border-color: var(--danger-accent); }
 
-.task-form p {
+.task-form p,
+.prompt-form p {
   margin: 0;
   color: var(--danger-text);
   font-size: 0.8125rem;
@@ -159,6 +197,9 @@ button { cursor: pointer; }
 
 .watch-button:hover { background: var(--primary-hover); }
 
+.watch-button:disabled,
+.stop-button:disabled { opacity: 0.6; cursor: default; }
+
 .stop-button {
   flex: 0 0 43px;
   padding: 0;
@@ -176,6 +217,7 @@ button { cursor: pointer; }
 }
 
 @media (max-width: 940px) {
+  .task-controls,
   .task-monitor { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -188,6 +230,7 @@ button { cursor: pointer; }
   .site-header__actions { gap: 6px; }
   .site-nav a { padding-inline: 6px; font-size: 0.75rem; }
   .workspace { padding-top: 30px; }
+  .prompt-form textarea,
   .task-form input { font-size: 1rem; }
 }
 

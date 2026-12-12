@@ -20,6 +20,8 @@ _CREATE_SCHEMA = sql.SQL("""
         updated_at timestamptz NOT NULL DEFAULT now()
     );
 
+    ALTER TABLE foreman.tasks ADD COLUMN IF NOT EXISTS enqueued_at timestamptz;
+
     CREATE TABLE IF NOT EXISTS foreman.approvals (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         task_id uuid NOT NULL REFERENCES foreman.tasks (id) ON DELETE CASCADE,

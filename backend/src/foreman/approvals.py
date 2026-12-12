@@ -214,13 +214,13 @@ def resume_after_approval(
 
 
 def _finish_running_task(
-    database_url: str, task_id: UUID, status: Literal["completed", "failed"], result: dict[str, Any]
+    database_url: str, task_id: UUID, status: Literal["completed", "failed"], result: dict[str, Any] | None
 ) -> None:
     with psycopg.connect(database_url) as connection:
         updated = connection.execute("""
             UPDATE foreman.tasks SET status = %s, result = %s, updated_at = now()
             WHERE id = %s AND status = 'running'
-        """, (status, Jsonb(result), task_id))
+        """, (status, Jsonb(result) if result is not None else None, task_id))
         if updated.rowcount != 1:
             raise RuntimeError("The running task no longer exists in the expected state.")
 

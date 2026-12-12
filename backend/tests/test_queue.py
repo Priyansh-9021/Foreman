@@ -121,6 +121,41 @@ class TaskQueueTests(unittest.TestCase):
         self.assertNotIn("approval_id", result)
         save.assert_not_called()
 
+    def test_browser_task_claims_the_row_and_persists_completion(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.return_value = SupervisorResult(
+            assignments=[], subtasks=[], outcome=SupervisorOutcome("completed")
+        )
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+        task_id = uuid4()
+        with (
+            patch("foreman.queue._claim_submitted_task", side_effect=[True, False]) as claim,
+            patch("foreman.queue._finish_running_task") as finish,
+        ):
+            first = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+            duplicate = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+        self.assertTrue(first.successful())
+        self.assertEqual(duplicate.state, "IGNORED")
+        self.assertEqual(claim.call_count, 2)
+        claim.assert_called_with(database_url, task_id, "Review.")
+        finish.assert_called_once_with(database_url, task_id, "completed", first.result)
+        supervisor.invoke.assert_called_once_with({"task": "Review."})
+
+    def test_browser_task_updates_status_if_the_supervisor_fails(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.side_effect = RuntimeError("Supervisor failed")
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+        task_id = uuid4()
+        with (
+            patch("foreman.queue._claim_submitted_task", return_value=True),
+            patch("foreman.queue._finish_running_task") as finish,
+        ):
+            result = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+        self.assertTrue(result.failed())
+        finish.assert_called_once_with(database_url, task_id, "failed", None)
+
     def test_database_failure_fails_the_queue_job(self):
         supervisor = Mock(spec=Runnable)
         supervisor.invoke.return_value = SupervisorResult(

@@ -1,4 +1,4 @@
-import { ArrowRight, Workflow, X } from 'lucide-react'
+import { ArrowRight, Play, Workflow, X } from 'lucide-react'
 import { StrictMode, useState, useSyncExternalStore } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -10,6 +10,7 @@ import { EventTimeline } from './EventTimeline'
 import { MemoryExplorer } from './MemoryExplorer'
 import { ThemeToggle } from './ThemeToggle'
 import { useThemePreference } from './theme-preference'
+import { MAX_PROMPT_LENGTH, useTaskSubmission } from './task-submission'
 import './site.css'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -38,19 +39,31 @@ function App() {
     return id && UUID.test(id) ? id.toLowerCase() : null
   })
   const [draft, setDraft] = useState(taskId ?? '')
+  const [prompt, setPrompt] = useState('')
   const [watchAttempt, setWatchAttempt] = useState(0)
   const [invalid, setInvalid] = useState(false)
 
-  function watchTask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const id = draft.trim().toLowerCase()
-    const valid = UUID.test(id)
-    setInvalid(!valid)
-    if (!valid) return
+  function watch(id: string, reconnect = true) {
+    setInvalid(false)
     setDraft(id)
-    setWatchAttempt((attempt) => attempt + 1)
+    if (reconnect) setWatchAttempt((attempt) => attempt + 1)
     setTaskId(id)
     setTaskUrl(id)
+  }
+
+  const submission = useTaskSubmission(watch)
+  const retry = submission.state.phase === 'failed' && submission.state.task?.prompt === prompt.trim()
+
+  function watchTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submission.busy) return
+    const id = draft.trim().toLowerCase()
+    if (!UUID.test(id)) {
+      setInvalid(true)
+      return
+    }
+    submission.clearFeedback()
+    watch(id)
   }
 
   return (
@@ -73,43 +86,78 @@ function App() {
       <main className="workspace">
         <div hidden={showMemory}>
           <h1>Task monitor</h1>
-          <form className="task-form" onSubmit={watchTask}>
-            <label htmlFor="task-id">Task ID</label>
-            <div className="task-form__actions">
-              <input
-                id="task-id"
-                name="task"
-                placeholder="Paste a task UUID"
-                value={draft}
-                aria-invalid={invalid}
-                aria-describedby={invalid ? 'task-error' : undefined}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => {
-                  setDraft(event.target.value)
-                  setInvalid(false)
-                }}
+          <div className="task-controls">
+            <form
+              className="prompt-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                submission.submit(prompt)
+              }}
+            >
+              <label htmlFor="task-prompt">Task prompt</label>
+              <textarea
+                id="task-prompt"
+                placeholder="Describe what you want Foreman to do"
+                rows={3}
+                required
+                maxLength={MAX_PROMPT_LENGTH}
+                disabled={submission.busy}
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
               />
-              <button className="watch-button" type="submit">
-                Watch task <ArrowRight size={16} aria-hidden="true" />
-              </button>
-              {taskId && (
-                <button
-                  className="stop-button"
-                  type="button"
-                  aria-label="Stop watching"
-                  title="Stop watching"
-                  onClick={() => {
-                    setTaskId(null)
-                    setTaskUrl(null)
-                  }}
-                >
-                  <X size={17} aria-hidden="true" />
+              <div className="prompt-form__actions">
+                <button className="watch-button" type="submit" disabled={submission.busy || !prompt.trim()}>
+                  <Play size={15} aria-hidden="true" /> {retry ? 'Retry task' : 'Run task'}
                 </button>
-              )}
-            </div>
-            {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
-          </form>
+                <div className="prompt-form__status" role="status">
+                  {submission.state.phase === 'connecting' && 'Connecting to live updates…'}
+                  {submission.state.phase === 'submitting' && 'Sending to the queue…'}
+                  {submission.state.phase === 'submitted' && 'Task submitted'}
+                </div>
+              </div>
+              {submission.state.phase === 'failed' && <p role="alert">{submission.state.message}</p>}
+            </form>
+            <form className="task-form" onSubmit={watchTask}>
+              <label htmlFor="task-id">Task ID</label>
+              <div className="task-form__actions">
+                <input
+                  id="task-id"
+                  name="task"
+                  placeholder="Paste a task UUID"
+                  value={draft}
+                  aria-invalid={invalid}
+                  aria-describedby={invalid ? 'task-error' : undefined}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={submission.busy}
+                  onChange={(event) => {
+                    setDraft(event.target.value)
+                    setInvalid(false)
+                  }}
+                />
+                <button className="watch-button" type="submit" disabled={submission.busy}>
+                  Watch task <ArrowRight size={16} aria-hidden="true" />
+                </button>
+                {taskId && (
+                  <button
+                    className="stop-button"
+                    type="button"
+                    aria-label="Stop watching"
+                    title="Stop watching"
+                    disabled={submission.busy}
+                    onClick={() => {
+                      submission.clearFeedback()
+                      setTaskId(null)
+                      setTaskUrl(null)
+                    }}
+                  >
+                    <X size={17} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
+            </form>
+          </div>
         </div>
         <div key={watchAttempt}>
           <ApprovalModal taskId={taskId} />

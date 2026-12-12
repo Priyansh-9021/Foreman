@@ -16,6 +16,8 @@ from starlette.types import Send
 from foreman.approval_api import router as approval_routes
 from foreman.events import TaskEvent, stream_events
 from foreman.memory_api import router as memory_routes
+from foreman.queue import task_queue
+from foreman.submission_api import router as submission_routes
 from foreman.supervisor import SupervisorInput, SupervisorResult
 
 
@@ -87,6 +89,7 @@ def create_app(
     application = FastAPI(title="Foreman")
     application.state.database_url = database_url
     application.state.approval_supervisor = supervisor
+    application.state.task_producer = task_queue()
     application.state.memory_embeddings = memory_embeddings
     if database_url and memory_embeddings is None:
         application.state.memory_embeddings = OllamaEmbeddings(
@@ -97,6 +100,7 @@ def create_app(
     application.include_router(event_routes)
     application.include_router(approval_routes)
     application.include_router(memory_routes)
+    application.include_router(submission_routes)
     return application
 
 
