@@ -11,6 +11,7 @@ dependencies = [
     "celery[redis]>=5.6,<6",
     "fastapi>=0.115,<1",
     "langchain-core>=1.4.7,<2",
+    "langchain-groq>=1,<2",
     "langchain-ollama>=1.2,<2",
     "langgraph>=1,<2",
     "psycopg[binary]>=3.2,<4",
@@ -18,6 +19,9 @@ dependencies = [
     "redis>=6,<9",
     "uvicorn[standard]>=0.34,<1",
 ]
+
+[project.optional-dependencies]
+aws = ["fastembed>=0.7,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

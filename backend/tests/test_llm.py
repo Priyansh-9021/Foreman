@@ -5,12 +5,20 @@ from functools import partial
 from unittest.mock import patch
 
 import httpx
+from langchain_core.tools import tool
+from langchain_groq import ChatGroq
 from langchain_ollama import ChatOllama
 
 from foreman.llm import llm_client
+from foreman.supervisor import WorkerSpec, supervisor_route
+from foreman.tools import ToolSpec, tool_registry
+from foreman.worker import worker_agent
 
 
-@patch.dict(os.environ, {"OLLAMA_BASE_URL": "", "OLLAMA_MODEL": "", "LANGSMITH_TRACING": "false"})
+@patch.dict(os.environ, {
+    "OLLAMA_BASE_URL": "", "OLLAMA_MODEL": "", "LANGSMITH_TRACING": "false",
+    "FOREMAN_LLM_PROVIDER": "", "GROQ_API_KEY": "", "GROQ_MODEL": "", "GROQ_API_BASE": "",
+})
 class LlmClientTests(unittest.IsolatedAsyncioTestCase):
     def test_defaults_to_local_gpt_oss(self):
         client = llm_client()
@@ -35,6 +43,62 @@ class LlmClientTests(unittest.IsolatedAsyncioTestCase):
         for timeout in (0, -1, float("inf"), float("nan")):
             with self.subTest(timeout=timeout), self.assertRaisesRegex(ValueError, "positive finite"):
                 llm_client(timeout=timeout)
+
+    def test_groq_requires_a_key(self):
+        with self.assertRaisesRegex(ValueError, "GROQ_API_KEY"):
+            llm_client(provider="groq")
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": "test-only"})
+    def test_groq_defaults_when_key_is_configured(self):
+        self.assertIsInstance(llm_client(), ChatGroq)
+        self.assertEqual(llm_client().model_name, "openai/gpt-oss-20b")
+        self.assertIsInstance(llm_client(provider="ollama"), ChatOllama)
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": "test-only", "FOREMAN_LLM_PROVIDER": "groq"})
+    def test_groq_routes_to_worker_and_preserves_approval_gate(self):
+        @tool
+        def read_status(task_id: str) -> str:
+            """Read the status of a task."""
+            self.fail(f"A tool executed before approval for task {task_id}.")
+
+        calls = []
+
+        def respond(request):
+            self.assertEqual(str(request.url), "https://api.groq.com/openai/v1/chat/completions")
+            self.assertEqual(request.headers["Authorization"], "Bearer test-only")
+            self.assertEqual(request.extensions["timeout"]["read"], 45)
+            payload = json.loads(request.content)
+            self.assertEqual(payload["model"], "openai/gpt-oss-20b")
+            self.assertEqual(payload["reasoning_effort"], "low")
+            self.assertIs(payload["include_reasoning"], False)
+            [tool] = payload["tools"]
+            name = tool["function"]["name"]
+            calls.append(name)
+            arguments = {
+                "assignments": [{"worker": "status_reader", "task": "Read task 42."}],
+                "confidence": 0.99,
+            } if name == "_RoutingPlan" else {"task_id": "42"}
+            return httpx.Response(200, json={
+                "id": "mock-completion",
+                "object": "chat.completion",
+                "model": payload["model"],
+                "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant",
+                    "tool_calls": [{"id": "call_1", "type": "function", "function": {
+                        "name": name, "arguments": json.dumps(arguments),
+                    }}],
+                }}],
+            })
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+            with patch("foreman.llm.ChatGroq", new=partial(ChatGroq, http_client=transport)):
+                model = llm_client(timeout=45)
+            worker = worker_agent(model, tool_registry([ToolSpec(read_status)]))
+            supervisor = supervisor_route(model, {"status_reader": WorkerSpec(worker, "Reads task statuses.")})
+            result = supervisor.invoke({"task": "Check task 42."})
+
+        self.assertEqual(calls, ["_RoutingPlan", "read_status"])
+        self.assertEqual(result["outcome"].status, "approval_required")
 
     def test_streams_text_from_ollamas_chat_endpoint(self):
         def respond(request):
