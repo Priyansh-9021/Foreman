@@ -106,7 +106,7 @@ class EventTransportTests(unittest.TestCase):
             self.assertEqual(requested_id, task_id)
             yield event
 
-        with patch("foreman.api.stream_events", source), TestClient(app) as client:
+        with patch("foreman.api.stream_events", source), TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
             response = client.get(f"/tasks/{task_id}/events")
 
         self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
@@ -115,7 +115,7 @@ class EventTransportTests(unittest.TestCase):
 
     def test_sse_reports_an_unavailable_stream_without_exposing_connection_details(self):
         with patch("foreman.events.AsyncRedis.from_url", side_effect=RedisConnectionError("private endpoint")):
-            with TestClient(app) as client:
+            with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
                 response = client.get(f"/tasks/{uuid4()}/events")
 
         self.assertTrue(response.text.startswith("event: stream.error\n"))
@@ -132,8 +132,8 @@ class EventTransportTests(unittest.TestCase):
             finally:
                 closed.set()
 
-        with patch("foreman.api.stream_events", source), TestClient(app) as client:
-            with client.websocket_connect(f"/tasks/{task_id}/events/ws") as socket:
+        with patch("foreman.api.stream_events", source), TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+            with client.websocket_connect(f"ws://localhost/tasks/{task_id}/events/ws") as socket:
                 event = socket.receive_json()
                 self.assertEqual((event["type"], event["task_id"]), ("stream.ready", str(task_id)))
             self.assertTrue(closed.wait(1))

@@ -6,7 +6,7 @@ from contextlib import aclosing
 from uuid import UUID
 
 from anyio import CancelScope, create_task_group
-from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from langchain_core.runnables import Runnable
 from langchain_ollama import OllamaEmbeddings
@@ -20,12 +20,13 @@ from foreman.memory_api import router as memory_routes
 from foreman.queue import task_queue
 from foreman.submission_api import router as submission_routes
 from foreman.supervisor import SupervisorInput, SupervisorResult
+from foreman.task_authorization import ProxyAuthorization, proxy_authorization_from_env, require_task_access
 
 
 event_routes = APIRouter()
 
 
-@event_routes.get("/tasks/{task_id}/events")
+@event_routes.get("/tasks/{task_id}/events", dependencies=[Depends(require_task_access)])
 async def task_event_source(task_id: UUID) -> StreamingResponse:
     return _EventStreamResponse(task_id)
 
@@ -58,7 +59,7 @@ async def _sse_frames(task_id: UUID) -> AsyncGenerator[str, None]:
         yield f"event: {error.type}\ndata: {error.model_dump_json()}\n\n"
 
 
-@event_routes.websocket("/tasks/{task_id}/events/ws")
+@event_routes.websocket("/tasks/{task_id}/events/ws", dependencies=[Depends(require_task_access)])
 async def task_event_socket(websocket: WebSocket, task_id: UUID) -> None:
     await websocket.accept()
     async with create_task_group() as group:
@@ -85,10 +86,12 @@ def create_app(
     database_url: str | None = None,
     supervisor: Runnable[SupervisorInput, SupervisorResult] | None = None,
     memory_embeddings: OllamaEmbeddings | None = None,
+    authorization: ProxyAuthorization | None = None,
 ) -> FastAPI:
     """Create the API with the database and supervisor used by the worker."""
     application = FastAPI(title="Foreman")
     application.state.database_url = database_url
+    application.state.task_auth = authorization if authorization is not None else proxy_authorization_from_env()
     application.state.approval_supervisor = supervisor
     application.state.task_producer = task_queue()
     application.state.memory_embeddings = memory_embeddings

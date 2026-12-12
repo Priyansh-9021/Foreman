@@ -110,6 +110,7 @@ function App() {
                   <Play size={15} aria-hidden="true" /> {retry ? 'Retry task' : 'Run task'}
                 </button>
                 <div className="prompt-form__status" role="status">
+                  {submission.state.phase === 'reserving' && 'Preparing task…'}
                   {submission.state.phase === 'connecting' && 'Connecting to live updates…'}
                   {submission.state.phase === 'submitting' && 'Sending to the queue…'}
                   {submission.state.phase === 'submitted' && 'Task submitted'}

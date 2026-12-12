@@ -21,6 +21,7 @@ _CREATE_SCHEMA = sql.SQL("""
     );
 
     ALTER TABLE foreman.tasks ADD COLUMN IF NOT EXISTS enqueued_at timestamptz;
+    ALTER TABLE foreman.tasks ADD COLUMN IF NOT EXISTS owner_id text;
 
     CREATE TABLE IF NOT EXISTS foreman.approvals (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from langchain_core.messages import AIMessage, messages_from_dict
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -15,9 +15,10 @@ from foreman.approvals import (
     ApprovalSupervisorRequired,
     resume_after_approval,
 )
+from foreman.task_authorization import require_task_access
 
 
-router = APIRouter(prefix="/tasks/{task_id}/approvals")
+router = APIRouter(prefix="/tasks/{task_id}/approvals", dependencies=[Depends(require_task_access)])
 Decision = Literal["approved", "rejected"]
 
 
