@@ -14,12 +14,14 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { initialGraphState, isActive, reduceGraph } from './agent-graph-state'
 import type { AgentStatus } from './agent-graph-state'
 import { connectionLabel, normalizeTaskId, useTaskEvents } from './task-events'
+import type { Theme } from './theme-preference'
 import '@xyflow/react/dist/style.css'
 import './agent-graph.css'
 
 export type AgentGraphProps = {
   taskId: string | null
   className?: string
+  theme?: Theme
 }
 
 type AgentData = { name: string; status: AgentStatus; compact: boolean; supervisor?: boolean; tool?: string }
@@ -97,12 +99,12 @@ function FitGraph({ viewport }: { viewport: Viewport | null }) {
   return null
 }
 
-export function AgentGraph({ taskId, className }: AgentGraphProps) {
+export function AgentGraph({ taskId, className, theme }: AgentGraphProps) {
   const id = normalizeTaskId(taskId)
-  return <TaskGraph key={id} taskId={id} className={className} />
+  return <TaskGraph key={id} taskId={id} className={className} theme={theme} />
 }
 
-function TaskGraph({ taskId, className }: AgentGraphProps) {
+function TaskGraph({ taskId, className, theme = 'light' }: AgentGraphProps) {
   const [state, dispatch] = useReducer(reduceGraph, taskId, initialGraphState)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const viewport = useRef<HTMLDivElement>(null)
@@ -197,9 +199,9 @@ function TaskGraph({ taskId, className }: AgentGraphProps) {
           minZoom={0.25}
           maxZoom={1.8}
           zoomOnDoubleClick={false}
-          forceColorMode="light"
+          forceColorMode={theme}
         >
-          <Background variant={BackgroundVariant.Dots} color="var(--graph-grid)" gap={22} size={1} />
+          <Background variant={BackgroundVariant.Dots} color="var(--canvas-grid)" gap={22} size={1} />
           <Controls position="bottom-right" showInteractive={false} fitViewOptions={FIT_OPTIONS} />
           <FitGraph viewport={defaultViewport} />
         </ReactFlow>

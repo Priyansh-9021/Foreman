@@ -4,16 +4,16 @@
   align-items: center;
   gap: 8px;
   padding: 8px 11px;
-  border: 1px solid #dfcfaa;
+  border: 1px solid var(--warning-border);
   border-radius: 8px;
-  background: #f3e9cf;
-  color: #635024;
+  background: var(--warning-bg);
+  color: var(--warning-text);
   font-size: 0.8125rem;
   font-weight: 650;
 }
 
 .approval-trigger { margin: 0 0 14px; }
-.approval-trigger:hover, .approval-notice button:hover { background: #ebddbb; }
+.approval-trigger:hover, .approval-notice button:hover { background: var(--hover-bg); }
 
 .approval-notice {
   display: flex;
@@ -21,12 +21,12 @@
   align-items: center;
   gap: 8px 12px;
   margin: 0 0 14px;
-  color: #47552c;
+  color: var(--text-link);
   font-size: 0.8125rem;
   line-height: 1.5;
 }
 
-.approval-notice[data-error='true'] { color: #893d2a; }
+.approval-notice[data-error='true'] { color: var(--danger-text); }
 
 .approval-dialog {
   width: min(calc(100% - 32px), 552px);
@@ -34,17 +34,17 @@
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid #d8cbb0;
+  border: 1px solid var(--panel-border);
   border-radius: 21px;
-  background: #fbf8ef;
-  color: #3f4a1f;
-  box-shadow: 0 24px 90px #26261533;
+  background: var(--panel-bg);
+  color: var(--text);
+  box-shadow: var(--dialog-shadow);
 }
 
 .approval-dialog[open] { animation: approval-enter 180ms ease-out; }
 
 .approval-dialog::backdrop {
-  background: #272b1bb0;
+  background: var(--backdrop);
   backdrop-filter: blur(3px);
 }
 
@@ -62,10 +62,10 @@
 .approval-dialog__close {
   display: grid;
   place-items: center;
-  border: 1px solid #decea5;
+  border: 1px solid var(--warning-border);
   border-radius: 11px;
-  background: #f0e5c8;
-  color: #755921;
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .approval-dialog__icon { width: 44px; height: 44px; }
@@ -73,12 +73,12 @@
 .approval-dialog__close {
   width: 36px;
   height: 36px;
-  border-color: #e6ddc8;
-  background: #f8f3e6;
-  color: #5b6040;
+  border-color: var(--divider);
+  background: var(--field-bg);
+  color: var(--text-link);
 }
 
-.approval-dialog__close:hover { background: #eee6d3; }
+.approval-dialog__close:hover { background: var(--hover-bg); }
 
 .approval-dialog h2 {
   margin: 0;
@@ -93,7 +93,7 @@
 
 .approval-dialog__reason {
   margin: 9px 0 12px;
-  color: #605945;
+  color: var(--text-muted);
   font-size: 0.875rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -102,13 +102,13 @@
 
 .approval-dialog__prompt {
   margin-bottom: 20px;
-  color: #605945;
+  color: var(--text-muted);
   font-size: 0.8125rem;
 }
 
 .approval-dialog__prompt summary {
   width: fit-content;
-  color: #526230;
+  color: var(--text-link);
   cursor: pointer;
   font-weight: 650;
 }
@@ -140,9 +140,9 @@
 .approval-dialog__calls li {
   min-width: 0;
   padding: 10px;
-  border: 1px solid #e4dac1;
+  border: 1px solid var(--divider);
   border-radius: 10px;
-  background: #f6f0e2;
+  background: var(--panel-inset);
 }
 
 .approval-dialog__call-label {
@@ -162,23 +162,23 @@
 .approval-dialog__call-label span {
   padding: 3px 6px;
   border-radius: 4px;
-  background: #eae5d4;
-  color: #605945;
+  background: var(--soft-bg);
+  color: var(--text-muted);
   font-size: 0.6875rem;
   font-weight: 650;
 }
 
 .approval-dialog__call-label span[data-gated='true'] {
-  background: #efe0b8;
-  color: #6b511f;
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .approval-dialog__calls pre {
   margin: 8px 0 0;
   padding: 8px;
   border-radius: 6px;
-  background: #fffcf4;
-  color: #544f3c;
+  background: var(--field-bg);
+  color: var(--text-muted);
   font-size: 0.75rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -191,24 +191,24 @@
   min-height: 84px;
   padding: 10px 12px;
   resize: vertical;
-  border: 1px solid #d8ccb1;
+  border: 1px solid var(--control-border);
   border-radius: 9px;
-  background: #fffdf6;
+  background: var(--field-bg);
   color: inherit;
   font: inherit;
   font-size: 0.875rem;
   line-height: 1.5;
 }
 
-.approval-dialog__resolution textarea::placeholder { color: #746b57; }
+.approval-dialog__resolution textarea::placeholder { color: var(--placeholder); }
 
 .approval-dialog__error {
   margin: 14px 0 0;
   padding: 10px 12px;
-  border: 1px solid #e5cabe;
+  border: 1px solid var(--danger-border);
   border-radius: 8px;
-  background: #faeee7;
-  color: #893d2a;
+  background: var(--danger-bg);
+  color: var(--danger-text);
   font-size: 0.8125rem;
   line-height: 1.5;
 }
@@ -222,12 +222,12 @@
   justify-content: space-between;
   gap: 10px 16px;
   padding: 14px 24px;
-  border-top: 1px solid #e4dac1;
-  background: #f5efdf;
+  border-top: 1px solid var(--divider);
+  background: var(--quiet-bg);
 }
 
 .approval-dialog__hint {
-  color: #605945;
+  color: var(--text-muted);
   font-size: 0.75rem;
 }
 
@@ -254,14 +254,14 @@
 .approval-dialog__actions button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .approval-dialog__actions .approval-dialog__reject {
-  border-color: #e1c9ba;
-  background: #fff9f1;
-  color: #873e2c;
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
-.approval-dialog__reject:not(:disabled):hover { background: #f4e3d7; }
-.approval-dialog__approve { background: #5b6a35; color: #fffdf3; }
-.approval-dialog__approve:not(:disabled):hover { background: #4a582b; }
+.approval-dialog__reject:not(:disabled):hover { background: var(--hover-bg); }
+.approval-dialog__approve { background: var(--primary); color: var(--on-primary); }
+.approval-dialog__approve:not(:disabled):hover { background: var(--primary-hover); }
 
 @keyframes approval-enter {
   from { opacity: 0; transform: translateY(7px); }
