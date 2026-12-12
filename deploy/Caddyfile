@@ -1,0 +1,22 @@
+{$FOREMAN_PUBLIC_HOST} {
+	route {
+		basic_auth {
+			import {$FOREMAN_CADDY_USERS_FILE}
+		}
+
+		@api path /tasks /tasks/* /memories /memories/*
+		handle @api {
+			reverse_proxy 127.0.0.1:8000 {
+				header_up X-Foreman-User {http.auth.user.id}
+				header_up X-Foreman-Proxy-Key {$FOREMAN_AUTH_PROXY_KEY}
+				header_up -Authorization
+				stream_timeout 15m
+			}
+		}
+
+		handle {
+			root * frontend/dist
+			file_server
+		}
+	}
+}

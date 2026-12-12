@@ -11,6 +11,7 @@ from ollama import ResponseError
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
 
 from foreman.memory import MemoryCursor, SearchMemories, memory_store
+from foreman.task_authorization import CurrentUser, require_task_access
 
 
 router = APIRouter(prefix="/memories")
@@ -53,11 +54,14 @@ def _database_url(request: Request) -> str:
 def list_memories(
     request: Request,
     response: Response,
+    owner_id: CurrentUser,
     task_id: UUID | None = None,
     limit: Annotated[PageSize, Query()] = 20,
     before_created_at: AwareDatetime | None = None,
     before_id: UUID | None = None,
 ) -> MemoryPage:
+    if task_id is not None:
+        require_task_access(task_id, request, owner_id)
     if (before_created_at is None) != (before_id is None):
         raise HTTPException(422, "Both cursor fields are required to continue browsing.")
     before = (
@@ -73,7 +77,9 @@ def list_memories(
 
 
 @router.post("/search")
-def search_memories(body: MemorySearch, request: Request, response: Response) -> MemoryPage:
+def search_memories(body: MemorySearch, request: Request, response: Response, owner_id: CurrentUser) -> MemoryPage:
+    if body.task_id is not None:
+        require_task_access(body.task_id, request, owner_id)
     database_url = _database_url(request)
     embeddings: OllamaEmbeddings = request.app.state.memory_embeddings
     try:

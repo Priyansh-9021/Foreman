@@ -18,7 +18,10 @@ class MemoryApiTests(unittest.TestCase):
         self.embeddings = Mock(spec=OllamaEmbeddings)
         self.embeddings.model = "test-embedding"
         self.embeddings.embed_query.return_value = [0.4, 0.8]
-        self.client = TestClient(create_app(database_url=self.database_url, memory_embeddings=self.embeddings))
+        self.client = TestClient(
+            create_app(database_url=self.database_url, memory_embeddings=self.embeddings),
+            base_url="http://localhost", client=("127.0.0.1", 50000),
+        )
         store_patch = patch("foreman.memory_api.memory_store", autospec=True)
         self.store = store_patch.start()
         self.addCleanup(store_patch.stop)
@@ -111,7 +114,7 @@ class MemoryApiTests(unittest.TestCase):
         self.store.assert_not_called()
 
     def test_missing_database_configuration_skips_memory_and_embeddings(self):
-        client = TestClient(create_app())
+        client = TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 50000))
         self.assertEqual(client.get("/memories").status_code, 503)
         self.assertEqual(client.post("/memories/search", json={"query": "draft"}).status_code, 503)
         self.store.assert_not_called()

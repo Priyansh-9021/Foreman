@@ -22,7 +22,9 @@ class ApprovalApiTests(unittest.TestCase):
         self.task_id, self.approval_id = uuid4(), uuid4()
         self.supervisor = Mock(spec=Runnable)
         app = create_app(database_url=self.database_url, supervisor=self.supervisor)
-        self.client = TestClient(app, raise_server_exceptions=False)
+        self.client = TestClient(
+            app, base_url="http://localhost", client=("127.0.0.1", 50000), raise_server_exceptions=False,
+        )
         self.pending_url = f"/tasks/{self.task_id}/approvals/pending"
         self.decision_url = f"/tasks/{self.task_id}/approvals/{self.approval_id}/decision"
         connect_patch = patch("foreman.approval_api.psycopg.connect", autospec=True)
@@ -133,7 +135,7 @@ class ApprovalApiTests(unittest.TestCase):
                     self.assertNotIn(str(error), response.text)
 
     def test_unconfigured_database_does_not_open_a_connection(self):
-        response = TestClient(create_app()).get(self.pending_url)
+        response = TestClient(create_app(), base_url="http://localhost", client=("127.0.0.1", 50000)).get(self.pending_url)
 
         self.assertEqual(response.status_code, 503)
         self.connect.assert_not_called()

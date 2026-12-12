@@ -250,7 +250,7 @@ After `stream.ready`, use that UUID as the Celery job ID with `task_queue().send
 
 Both transports send an idle heartbeat. On a Valkey subscription failure, SSE sends `stream.error` and ends the response, while WebSocket closes with code `1013`. Valkey Pub/Sub delivers events only to connected subscribers. Read stored task and approval state separately when reconnecting. [Valkey delivery semantics](https://valkey.io/topics/pubsub/#delivery-semantics)
 
-The example API binds to localhost. Put task submission, event, approval, and memory routes behind authorization for a shared deployment.
+The development API accepts loopback requests. Use [shared deployment authorization](#authorize-a-shared-deployment) to serve Foreman to other users.
 
 ## Watch task activity
 
@@ -264,7 +264,7 @@ npm run dev
 
 To run prompts from the browser, initialize PostgreSQL and start the API and Celery worker with the same `DATABASE_URL`, `CELERY_BROKER_URL`, and `VALKEY_URL`. Use the [worker configuration with PostgreSQL](#persist-a-human-review-request). Rerun schema initialization after upgrading an existing database to add the queue acknowledgement field.
 
-Open [Foreman on localhost](http://localhost:5173), enter a prompt, and select **Run task**. Foreman opens the live stream before sending `POST /tasks` with the prompt and task UUID. The API returns HTTP 202 with the task ID once Celery accepts the request. If the browser cannot confirm submission, **Retry task** uses the original ID and prompt. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs.
+Open [Foreman on localhost](http://localhost:5173), enter a prompt, and select **Run task**. Foreman reserves the task UUID, opens the live stream, then sends `POST /tasks` with the prompt and task UUID. The API returns HTTP 202 with the task ID once Celery accepts the request. If the browser cannot confirm submission, **Retry task** uses the original ID and prompt. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs.
 
 To follow a task submitted elsewhere, enter its UUID and select **Watch task**, or open `?task=<uuid>`. If the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies task requests to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
 
@@ -317,6 +317,16 @@ text = "The approved draft goes to the editorial workspace."
 vector = OllamaEmbeddings(model=model, base_url=base_url).embed_documents([text])[0]
 memory_store(os.environ["DATABASE_URL"], SaveMemory(text, embedding=vector, embedding_model=model))
 ```
+
+## Authorize a shared deployment
+
+Run the database initializer again to add task ownership. Keep FastAPI on loopback behind an HTTPS reverse proxy that authenticates every request. Set `FOREMAN_PUBLIC_ORIGIN` to the public HTTPS origin without a trailing slash. Generate a secret using Python's `secrets.token_urlsafe(32)` and set it as `FOREMAN_AUTH_PROXY_KEY` on FastAPI and the proxy. Keep that value server-side. Without proxy configuration, the API only accepts local requests.
+
+The example [Caddyfile](deploy/Caddyfile) serves the frontend and the API on one origin. Build the frontend with `npm run build`, set `FOREMAN_PUBLIC_HOST` to the site's hostname, and set `FOREMAN_CADDY_USERS_FILE` to a file outside the public web root. Put one username and password hash per line, using `caddy hash-password` to generate each hash. Usernames are stable owner IDs and may contain letters, digits, dots, underscores, hyphens, and `@`, starting with a letter or digit. Run `caddy run --config deploy/Caddyfile` from the repository root. [Caddy authentication](https://caddyserver.com/docs/caddyfile/directives/basic_auth)
+
+An alternative identity proxy must replace `X-Foreman-User` with the verified account ID and `X-Foreman-Proxy-Key` with the server-side secret on every request, including WebSocket upgrades. FastAPI checks those headers and rejects browser origins outside the configured site. Each user can watch, approve, and search task-scoped memories for tasks they own. All authenticated users can browse and search the explicitly shared memory library. Review its contents and any `share_results=True` settings before sharing the deployment.
+
+Tasks created before authorization have no owner and are hidden in shared mode. An operator can assign a verified owner through PostgreSQL. A trusted Python producer can pass an `owner_id` to `submit_task` when queueing on behalf of a known account.
 
 ## Aiven connections
 
