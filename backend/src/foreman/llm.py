@@ -1,9 +1,17 @@
-"""Local Ollama chat model configuration for Foreman."""
+"""Local Ollama model configuration for Foreman."""
 
 import os
 from math import isfinite
 
-from langchain_ollama import ChatOllama
+from langchain_ollama import ChatOllama, OllamaEmbeddings
+
+
+def _ollama_embeddings(*, timeout: float = 30.0) -> OllamaEmbeddings:
+    return OllamaEmbeddings(
+        base_url=os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434",
+        model=os.getenv("OLLAMA_EMBEDDING_MODEL") or "all-minilm",
+        client_kwargs={"timeout": timeout},
+    )
 
 
 def llm_client(

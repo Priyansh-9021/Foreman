@@ -56,7 +56,10 @@ def task_queue(
                         raise ValueError("A queued task must be nonempty text.")
                     task_id = UUID(job.request.id) if database_url is not None else None
                     _emit_event("task.status", status="running")
-                    result = _serialize_result(supervisor.invoke({"task": task}))
+                    request = SupervisorInput(task=task)
+                    if claim_id is not None:
+                        request["task_id"] = claim_id
+                    result = _serialize_result(supervisor.invoke(request))
                     status = result["outcome"]["status"]
                     if task_id is not None and database_url is not None and status in (
                         "approval_required", "escalation_required"
