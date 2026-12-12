@@ -234,7 +234,7 @@ After `stream.ready`, use that UUID as the Celery job ID with `task_queue().send
 
 Both transports send an idle heartbeat. On a Valkey subscription failure, SSE sends `stream.error` and ends the response, while WebSocket closes with code `1013`. Valkey Pub/Sub delivers events only to connected subscribers. Read stored task and approval state separately when reconnecting. [Valkey delivery semantics](https://valkey.io/topics/pubsub/#delivery-semantics)
 
-The example API binds to localhost. Put the task event, approval, and memory routes behind authorization for a shared deployment.
+The example API binds to localhost. Put task submission, event, approval, and memory routes behind authorization for a shared deployment.
 
 ## Watch task activity
 
@@ -246,7 +246,11 @@ npm ci
 npm run dev
 ```
 
-Open [Foreman on localhost](http://localhost:5173), enter a task UUID, and select **Watch task**. You can also open the graph with `?task=<uuid>`. Once the graph shows **Live**, enqueue the job with that UUID. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs. When the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies the SSE route to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
+To run prompts from the browser, initialize PostgreSQL and start the API and Celery worker with the same `DATABASE_URL`, `CELERY_BROKER_URL`, and `VALKEY_URL`. Use the [worker configuration with PostgreSQL](#persist-a-human-review-request). Rerun schema initialization after upgrading an existing database to add the queue acknowledgement field.
+
+Open [Foreman on localhost](http://localhost:5173), enter a prompt, and select **Run task**. Foreman opens the live stream before sending `POST /tasks` with the prompt and task UUID. The API returns HTTP 202 with the task ID once Celery accepts the request. If the browser cannot confirm submission, **Retry task** uses the original ID and prompt. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs.
+
+To follow a task submitted elsewhere, enter its UUID and select **Watch task**, or open `?task=<uuid>`. If the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies task requests to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
 
 The **Event timeline** uses the same connection as the graph. It shows the last 100 received updates for the selected task in arrival order, including tool success or failure and expandable worker output. Scroll up to read earlier events and select **Jump to latest** to follow new ones again. Events published while you were disconnected are unavailable in the timeline.
 
