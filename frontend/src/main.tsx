@@ -8,6 +8,8 @@ import { AgentGraph } from './AgentGraph'
 import { ApprovalModal } from './ApprovalModal'
 import { EventTimeline } from './EventTimeline'
 import { MemoryExplorer } from './MemoryExplorer'
+import { ThemeToggle } from './ThemeToggle'
+import { useThemePreference } from './theme-preference'
 import './site.css'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -29,6 +31,7 @@ function isMemoryView() {
 }
 
 function App() {
+  const { theme, changeTheme } = useThemePreference()
   const showMemory = useSyncExternalStore(subscribeToView, isMemoryView)
   const [taskId, setTaskId] = useState(() => {
     const id = new URLSearchParams(window.location.search).get('task')
@@ -58,10 +61,13 @@ function App() {
             <span className="site-mark" aria-hidden="true"><Workflow size={19} /></span>
             <span>Foreman</span>
           </span>
-          <nav className="site-nav" aria-label="Workspace">
-            <a href="#monitor" aria-current={showMemory ? undefined : 'page'}>Task monitor</a>
-            <a href="#memories" aria-current={showMemory ? 'page' : undefined}>Memories</a>
-          </nav>
+          <div className="site-header__actions">
+            <nav className="site-nav" aria-label="Workspace">
+              <a href="#monitor" aria-current={showMemory ? undefined : 'page'}>Task monitor</a>
+              <a href="#memories" aria-current={showMemory ? 'page' : undefined}>Memories</a>
+            </nav>
+            <ThemeToggle theme={theme} onThemeChange={changeTheme} />
+          </div>
         </div>
       </header>
       <main className="workspace">
@@ -109,7 +115,7 @@ function App() {
           <ApprovalModal taskId={taskId} />
           <div hidden={showMemory}>
             <div className="task-monitor">
-              <AgentGraph taskId={taskId} />
+              <AgentGraph taskId={taskId} theme={theme} />
               <EventTimeline taskId={taskId} />
             </div>
           </div>

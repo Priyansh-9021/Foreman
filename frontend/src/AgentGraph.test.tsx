@@ -14,20 +14,21 @@ vi.mock('@xyflow/react', () => ({
   Handle: () => null,
   Position: { Top: 'top', Bottom: 'bottom', Left: 'left' },
   useReactFlow: () => ({ setViewport: () => setViewport(), viewportInitialized: true }),
-  ReactFlow: ({ nodes, edges, nodeTypes, children }: {
+  ReactFlow: ({ nodes, edges, nodeTypes, children, forceColorMode }: {
     nodes: Array<{ id: string; type: string; data: unknown }>
     edges: Array<{ id: string; animated: boolean }>
     nodeTypes: Record<string, ComponentType<{ data: unknown }>>
     children: ReactNode
+    forceColorMode: string
   }) => (
-    <>
+    <div data-testid="flow" data-color-mode={forceColorMode}>
       {nodes.map(({ id, type, data }) => {
         const Node = nodeTypes[type]
         return <Node key={id} data={data} />
       })}
       {edges.map(({ id, animated }) => <span key={id} data-testid={id} data-animated={animated} />)}
       {children}
-    </>
+    </div>
   ),
 }))
 
@@ -201,5 +202,18 @@ describe('AgentGraph', () => {
 
     unmount()
     expect(source.close).toHaveBeenCalledOnce()
+  })
+
+  it('switches React Flow to dark mode without reconnecting or clearing the active worker', () => {
+    const { rerender } = render(<AgentGraph taskId={FIRST_TASK} />)
+    const [source] = TestEventSource.connections
+    source.send('worker.started', { worker: 'editor' })
+    expect(screen.getByTestId('flow').getAttribute('data-color-mode')).toBe('light')
+
+    rerender(<AgentGraph taskId={FIRST_TASK} theme="dark" />)
+    expect(screen.getByTestId('flow').getAttribute('data-color-mode')).toBe('dark')
+    expect(agent('editor', 'Working')).toBeTruthy()
+    expect(source.close).not.toHaveBeenCalled()
+    expect(TestEventSource.connections).toHaveLength(1)
   })
 })

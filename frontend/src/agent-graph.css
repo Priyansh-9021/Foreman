@@ -1,14 +1,10 @@
 .agent-graph {
-  --graph-text: #3f4a1f;
-  --graph-olive: #6b7a3a;
-  --graph-gold: #b8a369;
-  --graph-grid: #d9cfb7;
-  color: var(--graph-text);
-  border: 1px solid #ded4bc;
+  color: var(--text);
+  border: 1px solid var(--panel-border);
   border-radius: 22px;
   overflow: hidden;
-  background: #fbf8f0;
-  box-shadow: 0 16px 36px #50431d0b, 0 2px 4px #50431d05;
+  background: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
 }
 
 .agent-graph__header {
@@ -18,7 +14,7 @@
   gap: 16px;
   min-height: 62px;
   padding: 12px 22px;
-  border-bottom: 1px solid #e6ddc8;
+  border-bottom: 1px solid var(--divider);
 }
 
 .agent-graph__header h2 {
@@ -32,10 +28,10 @@
   align-items: center;
   gap: 7px;
   padding: 5px 10px;
-  border: 1px solid #e4dac3;
+  border: 1px solid var(--divider);
   border-radius: 99px;
-  background: #f5f0e6;
-  color: #5e5c46;
+  background: var(--page-bg);
+  color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -46,29 +42,30 @@
   height: 7px;
   flex: 0 0 7px;
   border-radius: 50%;
-  background: #9c9278;
+  background: var(--status-neutral);
 }
 
 .graph-connection[data-connection='live'] {
-  color: #3f4a1f;
-  background: #edf0dd;
-  border-color: #d8debe;
+  color: var(--success-text);
+  background: var(--success-bg);
+  border-color: var(--success-border);
 }
 
 .graph-connection[data-connection='live'] > span {
-  background: var(--graph-olive);
+  background: var(--accent);
 }
 
 .graph-connection[data-connection='connecting'] > span,
 .graph-connection[data-connection='reconnecting'] > span {
-  background: var(--graph-gold);
+  background: var(--warning-accent);
   animation: agent-pulse 1.8s ease-out infinite;
 }
 
 .agent-graph__viewport {
+  --xy-background-color: transparent;
   position: relative;
   height: clamp(400px, 57vh, 590px);
-  background: radial-gradient(ellipse at 50% 39%, #faf7ed 0%, #f1ead9 85%);
+  background: radial-gradient(ellipse at 50% 39%, var(--canvas-center) 0%, var(--canvas-edge) 85%);
 }
 
 .agent-graph__empty {
@@ -81,8 +78,8 @@
   margin: 0;
   padding: 6px 10px;
   border-radius: 7px;
-  background: #f8f2e6e8;
-  color: #605945;
+  background: color-mix(in srgb, var(--panel-inset) 91%, transparent);
+  color: var(--text-muted);
   font-size: 0.75rem;
   line-height: 1.5;
 }
@@ -96,10 +93,10 @@
   width: 100%;
   height: 100%;
   padding: 15px;
-  border: 1px solid #d4c8a9;
+  border: 1px solid var(--node-border);
   border-radius: 17px;
-  background: #e4dac3;
-  box-shadow: 0 5px 12px #54432112;
+  background: var(--node-bg);
+  box-shadow: var(--small-shadow);
   transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
@@ -109,8 +106,8 @@
   flex: 0 0 41px;
   height: 41px;
   border-radius: 11px;
-  background: #f5eedf;
-  color: #596435;
+  background: var(--quiet-bg);
+  color: var(--text-link);
   transition: background-color 180ms ease, color 180ms ease;
 }
 
@@ -132,7 +129,7 @@
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  color: #5c5844;
+  color: var(--text-muted);
   font-size: 0.6875rem;
   line-height: 1.4;
   white-space: nowrap;
@@ -147,48 +144,49 @@
 .agent-node__tool {
   overflow: hidden;
   padding-left: 6px;
-  border-left: 1px solid #b1b299;
+  border-left: 1px solid var(--divider);
   text-overflow: ellipsis;
 }
 
 .agent-node[data-active='true'] {
-  background: #f3f3e2;
-  border-color: var(--graph-olive);
-  box-shadow: 0 0 0 4px #6b7a3a1e, 0 7px 22px #6b7a3a2b;
+  background: var(--node-active-bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 7px 22px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .agent-node[data-active='true'] .agent-node__icon {
-  background: #66753a;
-  color: #fffdf5;
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 .agent-node[data-active='true'] .agent-node__status > span {
-  background: var(--graph-olive);
+  background: var(--accent);
   animation: agent-pulse 1.8s ease-out infinite;
 }
 
 .agent-node[data-status='awaiting_approval'] {
-  background: #f6ecd2;
-  border-color: var(--graph-gold);
+  background: var(--warning-bg);
+  border-color: var(--warning-accent);
 }
 
 .agent-node[data-status='awaiting_approval'] .agent-node__status > span {
-  background: #9b782d;
+  background: var(--warning-accent);
 }
 
 .agent-node[data-status='completed'] .agent-node__status > span {
-  background: #697c3f;
+  background: var(--accent);
 }
 
 .agent-node:is([data-status='failed'], [data-status='blocked']) .agent-node__status > span {
-  background: #a3523a;
+  background: var(--danger-accent);
 }
 
 .agent-node .react-flow__handle {
   width: 7px;
   height: 7px;
-  border-color: #f7f1e4;
-  background: #9c9a75;
+  border-color: var(--panel-inset);
+  background: var(--graph-port);
   pointer-events: none;
 }
 
@@ -198,50 +196,50 @@
 }
 
 .agent-graph .agent-edge .react-flow__edge-path {
-  stroke: #b9ae90;
+  stroke: var(--graph-edge);
   stroke-width: 1.5;
 }
 
 .agent-graph .agent-edge.animated .react-flow__edge-path {
-  stroke: var(--graph-olive);
+  stroke: var(--accent);
   stroke-width: 2.25;
 }
 
 .agent-graph .agent-edge--awaiting_approval .react-flow__edge-path {
-  stroke: #ac914e;
+  stroke: var(--warning-accent);
   stroke-dasharray: 5 4;
 }
 
 .agent-graph .react-flow__controls {
   margin: 0 15px 27px 0;
   overflow: hidden;
-  border: 1px solid #ddd2b9;
+  border: 1px solid var(--panel-border);
   border-radius: 9px;
-  box-shadow: 0 3px 8px #56451c13;
+  box-shadow: var(--small-shadow);
 }
 
 .agent-graph .react-flow__controls-button {
   width: 29px;
   height: 29px;
   padding: 7px;
-  background: #faf6eb;
-  color: var(--graph-text);
-  border-color: #e4dac3;
+  background: var(--panel-bg);
+  color: var(--text);
+  border-color: var(--divider);
   fill: currentColor;
 }
 
 .agent-graph .react-flow__controls-button:hover {
-  background: #e8e6d0;
+  background: var(--hover-bg);
 }
 
 .agent-graph .react-flow__attribution {
-  background: #f7f1e3dd;
-  color: #645941;
+  background: color-mix(in srgb, var(--panel-inset) 87%, transparent);
+  color: var(--text-muted);
 }
 
 @keyframes agent-pulse {
-  from { box-shadow: 0 0 0 0 #6b7a3a70; }
-  to { box-shadow: 0 0 0 6px #6b7a3a00; }
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 44%, transparent); }
+  to { box-shadow: 0 0 0 6px transparent; }
 }
 
 @media (prefers-reduced-motion: reduce) {

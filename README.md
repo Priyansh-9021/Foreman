@@ -250,6 +250,8 @@ Open [Foreman on localhost](http://localhost:5173), enter a task UUID, and selec
 
 The **Event timeline** uses the same connection as the graph. It shows the last 100 received updates for the selected task in arrival order, including tool success or failure and expandable worker output. Scroll up to read earlier events and select **Jump to latest** to follow new ones again. Events published while you were disconnected are unavailable in the timeline.
 
+Use the theme button in the header to switch between light and dark olive. Foreman remembers the choice in this browser and restores it when you return.
+
 From the frontend directory, run `npm test` for the unit tests and `npm run build` for type checking and a production build.
 
 ## Review approvals in the task monitor
