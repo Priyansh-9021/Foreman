@@ -9,7 +9,6 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     AnyMessage,
-    HumanMessage,
     SystemMessage,
     ToolCall,
     ToolMessage,
@@ -20,6 +19,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from typing_extensions import TypedDict
 
+from foreman.agent_memory import _MEMORY_GUIDANCE, _task_message
 from foreman.events import _emit_event
 from foreman.tools import ToolSpec
 
@@ -39,6 +39,7 @@ class _WorkerResume(TypedDict):
 
 class WorkerInput(TypedDict, total=False):
     task: str
+    memory_references: list[str]
     resume: _WorkerResume
 
 
@@ -88,7 +89,9 @@ def worker_agent(
             task = state.get("task")
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("A worker task must be nonempty text.")
-            messages = [SystemMessage(instructions), HumanMessage(task)]
+            references = state.get("memory_references", [])
+            system = f"{instructions}\n{_MEMORY_GUIDANCE}" if references else instructions
+            messages = [SystemMessage(system), _task_message(task, references)]
 
         reply = chat.invoke(messages, config=config)
         if not isinstance(reply, AIMessage):

@@ -50,7 +50,7 @@ class ResumeAfterApprovalTests(unittest.TestCase):
             self.database_url, approval_id=self.approval_id, decision=decision, supervisor=self.supervisor, **options
         )
 
-    def prepare_paused_plan(self, *, next_reply=None):
+    def prepare_paused_plan(self, *, next_reply=None, memory=None):
         self.read = Mock(return_value="ready")
         self.publish = Mock(return_value="published")
 
@@ -91,7 +91,7 @@ class ResumeAfterApprovalTests(unittest.TestCase):
             "reviewer": WorkerSpec(self.before, "Review drafts."),
             "editor": WorkerSpec(worker, "Publish drafts."),
             "verifier": WorkerSpec(self.after, "Verify published drafts."),
-        })
+        }, memory=memory)
         schema = self.planner.with_structured_output.call_args.args[0]
         self.planner.with_structured_output.return_value.invoke.return_value = {
             "parsed": schema.model_validate({
@@ -104,7 +104,7 @@ class ResumeAfterApprovalTests(unittest.TestCase):
             }),
             "parsing_error": None,
         }
-        paused = self.supervisor.invoke({"task": self.prompt})
+        paused = self.supervisor.invoke({"task": self.prompt, "task_id": self.task_id})
         self.snapshot = json.loads(json.dumps(_serialize_result(paused)))
         self.action = {"worker": "editor", "pending_tool_calls": [self.paused_write]}
         self.read.assert_called_once_with("before")
@@ -175,6 +175,30 @@ class ResumeAfterApprovalTests(unittest.TestCase):
         self.after.invoke.assert_called_once_with({"task": "Verify the draft."})
         self.planner.with_structured_output.return_value.invoke.assert_called_once()
         self.assertEqual(self.finish_db.execute.call_args.args[1][1].obj, receipt.result)
+
+    def test_approval_resume_uses_the_saved_worker_context_and_current_task_id(self):
+        memory = Mock()
+        memory.recall.return_value = ["Prior draft reference."]
+        self.prepare_paused_plan(memory=memory)
+        self.assertEqual(memory.recall.call_count, 3)
+        self.assertEqual(memory.remember.call_count, 1)
+        saved = json.loads(json.dumps(self.snapshot["subtasks"][1]["result"]["messages"]))
+        memory.reset_mock()
+
+        receipt = self.resume()
+
+        self.assertEqual(receipt.status, "completed")
+        self.publish.assert_called_once_with("example")
+        memory.recall.assert_called_once_with("Verify the draft.", task_id=self.task_id)
+        self.assertEqual(
+            [call.kwargs for call in memory.remember.call_args_list],
+            [
+                {"task_id": self.task_id, "step": 1, "worker": "editor", "output": "Published the draft."},
+                {"task_id": self.task_id, "step": 2, "worker": "verifier", "output": "Verified"},
+            ],
+        )
+        editor = receipt.result["subtasks"][1]["result"]["messages"]
+        self.assertEqual(editor[:len(saved)], saved)
 
     def test_saved_action_must_match_before_consuming_the_approval(self):
         self.prepare_paused_plan()

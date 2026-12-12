@@ -4,9 +4,10 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage, ToolCall, messages_from_dict
+from langchain_core.messages import SystemMessage, ToolCall, messages_from_dict
 from langchain_core.runnables import Runnable, RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -14,6 +15,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing_extensions import TypedDict
 
+from foreman.agent_memory import AgentMemory, _MEMORY_GUIDANCE, _task_message
 from foreman.events import _emit_event, _worker_events
 from foreman.worker import WorkerInput, WorkerOutcome, WorkerResult, _WorkerResume
 
@@ -55,6 +57,7 @@ class _SupervisorResume(TypedDict):
 
 class SupervisorInput(TypedDict, total=False):
     task: str
+    task_id: UUID
     resume: _SupervisorResume
 
 
@@ -84,6 +87,7 @@ def supervisor_route(
     *,
     min_confidence: float = 0.7,
     max_subtasks: int = 4,
+    memory: AgentMemory | None = None,
 ) -> CompiledStateGraph[_SupervisorState, None, SupervisorInput, SupervisorResult]:
     """Build a supervisor that validates a routing plan and dispatches one worker at a time."""
     if not 0 <= min_confidence <= 1:
@@ -101,6 +105,7 @@ def supervisor_route(
         "Keep dependent steps together in one assignment. Report your confidence in the plan from 0 to 1. "
         "If the task lacks information or no worker fits, return an empty plan and a short reason. "
         f"Worker catalog: {catalog}"
+        + (f"\n{_MEMORY_GUIDANCE}" if memory is not None else "")
     )
 
     def route(state: _SupervisorState, config: RunnableConfig) -> Command[Literal["delegate", "__end__"]]:
@@ -136,7 +141,8 @@ def supervisor_route(
         if planner is None:
             return _escalate_routing("No workers are registered.")
 
-        response = planner.invoke([instructions, HumanMessage(task)], config=config)
+        references = memory.recall(task, task_id=state.get("task_id")) if memory is not None else []
+        response = planner.invoke([instructions, _task_message(task, references)], config=config)
         plan = response["parsed"]
         if response["parsing_error"] is not None or not isinstance(plan, _RoutingPlan):
             return _escalate_routing("The model returned an invalid routing plan.")
@@ -154,17 +160,28 @@ def supervisor_route(
 
     def delegate(state: _SupervisorState) -> Command[Literal["delegate", "__end__"]]:
         assignments = state["assignments"]
-        assignment = assignments[len(state["subtasks"])]
+        step = len(state["subtasks"])
+        assignment = assignments[step]
         worker_name = assignment["worker"]
+        task_id = state.get("task_id")
         # The worker inherits tracing context and applies its own graph configuration.
         paused_worker = state.get("paused_worker")
         worker_input = WorkerInput(task=assignment["task"])
         if paused_worker is not None:
             worker_input = WorkerInput(resume=paused_worker)
         with _worker_events(worker_name):
+            if memory is not None and paused_worker is None:
+                references = memory.recall(assignment["task"], task_id=task_id)
+                if references:
+                    worker_input["memory_references"] = references
             result = registered[worker_name].agent.invoke(worker_input)
             worker_outcome = result["outcome"]
             _emit_event("worker.finished", status=worker_outcome.status, output=worker_outcome.output)
+            if (
+                memory is not None and task_id is not None
+                and worker_outcome.status == "completed" and worker_outcome.output
+            ):
+                memory.remember(task_id=task_id, step=step, worker=worker_name, output=worker_outcome.output)
         subtask = SubtaskResult(**assignment, result=result)
         subtasks = [*state["subtasks"], subtask]
 

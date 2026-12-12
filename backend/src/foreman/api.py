@@ -15,6 +15,7 @@ from starlette.types import Send
 
 from foreman.approval_api import router as approval_routes
 from foreman.events import TaskEvent, stream_events
+from foreman.llm import _ollama_embeddings
 from foreman.memory_api import router as memory_routes
 from foreman.queue import task_queue
 from foreman.submission_api import router as submission_routes
@@ -92,11 +93,7 @@ def create_app(
     application.state.task_producer = task_queue()
     application.state.memory_embeddings = memory_embeddings
     if database_url and memory_embeddings is None:
-        application.state.memory_embeddings = OllamaEmbeddings(
-            base_url=os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434",
-            model=os.getenv("OLLAMA_EMBEDDING_MODEL") or "all-minilm",
-            client_kwargs={"timeout": 30.0},
-        )
+        application.state.memory_embeddings = _ollama_embeddings()
     application.include_router(event_routes)
     application.include_router(approval_routes)
     application.include_router(memory_routes)

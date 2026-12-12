@@ -140,7 +140,7 @@ class TaskQueueTests(unittest.TestCase):
         self.assertEqual(claim.call_count, 2)
         claim.assert_called_with(database_url, task_id, "Review.")
         finish.assert_called_once_with(database_url, task_id, "completed", first.result)
-        supervisor.invoke.assert_called_once_with({"task": "Review."})
+        supervisor.invoke.assert_called_once_with({"task": "Review.", "task_id": task_id})
 
     def test_browser_task_updates_status_if_the_supervisor_fails(self):
         database_url = "postgresql://localhost/foreman"

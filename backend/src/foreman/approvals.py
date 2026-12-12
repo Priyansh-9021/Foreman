@@ -190,7 +190,7 @@ def resume_after_approval(
 
         # Commit the claim before invoking tools. Only the caller that made the decision reaches this point.
         try:
-            result = _serialize_result(supervisor.invoke({"resume": resume}))
+            result = _serialize_result(supervisor.invoke({"resume": resume, "task_id": task_id}))
             if result["outcome"]["status"] == "completed":
                 _finish_running_task(database_url, task_id, "completed", result)
                 _emit_event("task.status", status="completed")

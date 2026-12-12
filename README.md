@@ -80,6 +80,12 @@ recent = memory_store(database_url, SearchMemories(limit=5))
 
 Supply both `embedding` and `embedding_model` to save or search vectors produced by your embedding model. Semantic search ranks vectors of the same model and dimension by Euclidean distance, with the closest first. Searches without a vector return the most recent records. [pgvector querying](https://github.com/pgvector/pgvector#querying)
 
+### Use memory during runs
+
+Pass `memory=agent_memory(database_url)` to `supervisor_route`. The supervisor retrieves relevant shared and current-task excerpts for planning. Each specialist retrieves context for its assignment and saves its completed output as the run proceeds, so later specialists can recall it. Results are task-scoped by default. Set `share_results=True` on the memory configuration to make new results available to future tasks through shared memory.
+
+Retrieval uses the same `OLLAMA_EMBEDDING_MODEL` as the Memory Explorer and includes at most three excerpts by default. If embeddings are unavailable, the run continues and completed outputs can still be saved as text. Approval resumes reuse the saved worker transcript for the approved batch and use live retrieval for any subsequent assignments. Use the same supervisor configuration on the worker and API.
+
 ## Register agent tools
 
 Pass `ToolSpec` entries to `tool_registry` to build a read-only mapping by tool name. Duplicate names fail during registration. Each entry carries a `requires_approval` flag for the worker to check before invoking a tool. The flag defaults to `True`.
@@ -146,6 +152,9 @@ docker compose up -d --wait valkey
 Create a worker entry point such as `foreman_worker.py` that supplies its configured supervisor. For example, this worker uses one specialist to summarize text.
 
 ```python
+import os
+
+from foreman.agent_memory import agent_memory
 from foreman.llm import llm_client
 from foreman.queue import task_queue
 from foreman.supervisor import WorkerSpec, supervisor_route
@@ -154,8 +163,13 @@ from foreman.worker import worker_agent
 
 model = llm_client()
 summarizer = worker_agent(model, tool_registry(), instructions="Summarize the supplied text.")
-supervisor = supervisor_route(model, {"summarizer": WorkerSpec(summarizer, "Summarizes supplied text.")})
-app = task_queue(supervisor)
+database_url = os.getenv("DATABASE_URL")
+supervisor = supervisor_route(
+    model,
+    {"summarizer": WorkerSpec(summarizer, "Summarizes supplied text.")},
+    memory=agent_memory(database_url) if database_url else None,
+)
+app = task_queue(supervisor, database_url=database_url)
 ```
 
 For a local smoke test, start a single-process worker in another terminal. Use a Linux runtime for deployment. [Celery worker guide](https://docs.celeryq.dev/en/stable/userguide/workers.html) · [Celery platform support](https://docs.celeryq.dev/en/stable/faq.html#does-celery-support-windows)
@@ -176,6 +190,8 @@ print(payload["outcome"]["status"])
 ```
 
 Both processes read `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` from the process environment. The defaults use local Valkey databases `0` and `1`. The queue accepts JSON and returns the supervisor outcome, assignments, and worker transcripts as JSON. This includes pending approval calls. A worker acknowledges a job before running the supervisor, and supervisor exceptions become failed Celery jobs. [Celery Redis transport](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html) · [Celery task acknowledgements](https://docs.celeryq.dev/en/stable/userguide/tasks.html)
+
+Browser submissions already have a persistent task ID for memory capture. To capture results for a task queued from Python, use `foreman.submission.submit_task(database_url, task_queue(), task_id=task_id, prompt=prompt)` with a UUID you generated. Direct supervisor calls can pass `task_id` for an existing task row. Calls without a persistent task ID can still read shared memory.
 
 ## Persist a human review request
 
