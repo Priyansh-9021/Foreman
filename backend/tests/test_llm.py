@@ -71,23 +71,34 @@ class LlmClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["model"], "openai/gpt-oss-20b")
             self.assertEqual(payload["reasoning_effort"], "low")
             self.assertIs(payload["include_reasoning"], False)
-            [tool] = payload["tools"]
-            name = tool["function"]["name"]
-            calls.append(name)
-            arguments = {
-                "assignments": [{"worker": "status_reader", "task": "Read task 42."}],
-                "confidence": 0.99,
-            } if name == "_RoutingPlan" else {"task_id": "42"}
+            message = {"role": "assistant"}
+            if not calls:
+                self.assertNotIn("tools", payload)
+                self.assertNotIn("tool_choice", payload)
+                response_format = payload["response_format"]
+                self.assertEqual(response_format["type"], "json_schema")
+                self.assertIs(response_format["json_schema"]["strict"], True)
+                calls.append("routing")
+                finish_reason = "stop"
+                message["content"] = json.dumps({
+                    "assignments": [{"worker": "status_reader", "task": "Read task 42."}],
+                    "confidence": 0.99,
+                    "reason": "",
+                })
+            else:
+                self.assertNotIn("response_format", payload)
+                [registered_tool] = payload["tools"]
+                name = registered_tool["function"]["name"]
+                calls.append(name)
+                finish_reason = "tool_calls"
+                message["tool_calls"] = [{"id": "call_1", "type": "function", "function": {
+                    "name": name, "arguments": json.dumps({"task_id": "42"}),
+                }}]
             return httpx.Response(200, json={
                 "id": "mock-completion",
                 "object": "chat.completion",
                 "model": payload["model"],
-                "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
-                    "role": "assistant",
-                    "tool_calls": [{"id": "call_1", "type": "function", "function": {
-                        "name": name, "arguments": json.dumps(arguments),
-                    }}],
-                }}],
+                "choices": [{"index": 0, "finish_reason": finish_reason, "message": message}],
             })
 
         with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
@@ -97,7 +108,7 @@ class LlmClientTests(unittest.IsolatedAsyncioTestCase):
             supervisor = supervisor_route(model, {"status_reader": WorkerSpec(worker, "Reads task statuses.")})
             result = supervisor.invoke({"task": "Check task 42."})
 
-        self.assertEqual(calls, ["_RoutingPlan", "read_status"])
+        self.assertEqual(calls, ["routing", "read_status"])
         self.assertEqual(result["outcome"].status, "approval_required")
 
     def test_streams_text_from_ollamas_chat_endpoint(self):

@@ -9,6 +9,7 @@ from uuid import UUID
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage, ToolCall, messages_from_dict
 from langchain_core.runnables import Runnable, RunnableConfig
+from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
@@ -17,6 +18,7 @@ from typing_extensions import TypedDict
 
 from foreman.agent_memory import AgentMemory, _MEMORY_GUIDANCE, _task_message
 from foreman.events import _emit_event, _worker_events
+from foreman.llm import _GROQ_GPT_OSS_MODELS
 from foreman.worker import WorkerInput, WorkerOutcome, WorkerResult, _WorkerResume
 
 
@@ -96,7 +98,12 @@ def supervisor_route(
         raise ValueError("The subtask limit must be a positive integer.")
 
     registered = dict(workers)
-    planner = model.with_structured_output(_RoutingPlan, include_raw=True) if registered else None
+    planner = None
+    if registered:
+        if isinstance(model, ChatGroq) and model.model_name in _GROQ_GPT_OSS_MODELS:
+            planner = model.with_structured_output(_RoutingPlan, method="json_schema", strict=True, include_raw=True)
+        else:
+            planner = model.with_structured_output(_RoutingPlan, include_raw=True)
     catalog = json.dumps({name: spec.description for name, spec in registered.items()}, ensure_ascii=False)
     instructions = SystemMessage(
         "Plan work for the supplied task. Use only the exact worker names in the catalog. "
