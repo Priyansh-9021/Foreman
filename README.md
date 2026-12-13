@@ -205,6 +205,8 @@ print(payload["outcome"]["status"])
 
 Both processes read `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` from the process environment. The defaults use local Valkey databases `0` and `1`. The queue accepts JSON and returns the supervisor outcome, assignments, and worker transcripts as JSON. This includes pending approval calls. A worker acknowledges a job before running the supervisor, and supervisor exceptions become failed Celery jobs. [Celery Redis transport](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html) · [Celery task acknowledgements](https://docs.celeryq.dev/en/stable/userguide/tasks.html)
 
+If PostgreSQL is temporarily unreachable when a worker claims a browser task, Celery retries the claim after 2, 4, and 8 seconds. If those attempts are exhausted, the worker reports Failed. If PostgreSQL is still unavailable, a separate worker job saves the status once the database returns. The monitor shows the saved failure when you watch the task again.
+
 Browser submissions already have a persistent task ID for memory capture. To capture results for a task queued from Python, use `foreman.submission.submit_task(database_url, task_queue(), task_id=task_id, prompt=prompt)` with a UUID you generated. Direct supervisor calls can pass `task_id` for an existing task row. Calls without a persistent task ID can still read shared memory.
 
 ## Persist a human review request

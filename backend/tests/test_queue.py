@@ -1,13 +1,15 @@
 import json
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import uuid4, uuid5
 
+import psycopg
+from celery.exceptions import Reject
 from langchain_core.messages import AIMessage, HumanMessage, messages_from_dict
 from langchain_core.runnables import Runnable
 
-from foreman.queue import RUN_TASK, task_queue
+from foreman.queue import RUN_TASK, _RECORD_CLAIM_FAILURE, task_queue
 from foreman.supervisor import SupervisorOutcome, SupervisorResult
 from foreman.worker import WorkerOutcome
 
@@ -141,6 +143,124 @@ class TaskQueueTests(unittest.TestCase):
         claim.assert_called_with(database_url, task_id, "Review.")
         finish.assert_called_once_with(database_url, task_id, "completed", first.result)
         supervisor.invoke.assert_called_once_with({"task": "Review.", "task_id": task_id})
+
+    def test_database_claim_retries_then_runs_the_supervisor_once(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        supervisor.invoke.return_value = SupervisorResult(
+            assignments=[], subtasks=[], outcome=SupervisorOutcome("completed"),
+        )
+        task_id = uuid4()
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+        with (
+            patch("foreman.queue._claim_submitted_task", side_effect=[
+                psycopg.OperationalError("DNS unavailable"),
+                psycopg.errors.CannotConnectNow("Restarting"),
+                True,
+            ]) as claim,
+            patch.object(task, "retry", wraps=task.retry) as retry,
+            patch("foreman.queue._finish_running_task") as finish,
+            patch("foreman.queue._emit_event") as emit,
+        ):
+            result = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+
+        self.assertTrue(result.successful())
+        self.assertEqual(claim.call_args_list, [call(database_url, task_id, "Review.")] * 3)
+        self.assertEqual([attempt.kwargs["countdown"] for attempt in retry.call_args_list], [2, 4])
+        supervisor.invoke.assert_called_once_with({"task": "Review.", "task_id": task_id})
+        finish.assert_called_once_with(database_url, task_id, "completed", result.result)
+        self.assertEqual(emit.call_args_list, [call("task.status", status="running"), call("task.status", status="completed")])
+
+    def test_claim_retry_exhaustion_marks_only_a_queued_task_failed(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        task_id = uuid4()
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+        with (
+            patch("foreman.queue._claim_submitted_task", side_effect=psycopg.OperationalError("DNS unavailable")) as claim,
+            patch.object(task, "retry", wraps=task.retry) as retry,
+            patch("foreman.queue._fail_queued_task", return_value=True) as mark_failed,
+            patch("foreman.queue._emit_event") as emit,
+        ):
+            result = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+
+        self.assertTrue(result.failed())
+        self.assertEqual(claim.call_count, 4)
+        self.assertEqual([attempt.kwargs["countdown"] for attempt in retry.call_args_list], [2, 4, 8])
+        mark_failed.assert_called_once_with(database_url, task_id, "Review.")
+        emit.assert_called_once_with("task.status", status="failed")
+        supervisor.invoke.assert_not_called()
+
+    def test_failure_write_waits_for_database_recovery_without_rerunning_the_task(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        task_id = uuid4()
+        worker = task_queue(supervisor, database_url=database_url)
+        task = worker.tasks[RUN_TASK]
+        recorder = worker.tasks[_RECORD_CLAIM_FAILURE]
+        with (
+            patch("foreman.queue._claim_submitted_task", side_effect=psycopg.OperationalError("Database unreachable")),
+            patch("foreman.queue._fail_queued_task", side_effect=[
+                psycopg.OperationalError("Database unreachable"),
+                psycopg.OperationalError("Still unreachable"),
+                True,
+            ]) as mark_failed,
+            patch.object(recorder, "apply_async") as schedule,
+            patch.object(recorder, "retry", wraps=recorder.retry) as retry_write,
+            patch("foreman.queue._emit_event") as emit,
+        ):
+            failed = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+            emit.assert_called_once_with("task.status", status="failed")
+            saved = recorder.apply(args=(str(task_id), "Review."))
+
+        self.assertTrue(failed.failed())
+        self.assertTrue(saved.successful())
+        schedule.assert_called_once_with(args=(str(task_id), "Review."), countdown=5, retry=False)
+        self.assertEqual(mark_failed.call_args_list, [call(database_url, task_id, "Review.")] * 3)
+        self.assertEqual(retry_write.call_args.kwargs["countdown"], 15)
+        self.assertIsNone(recorder.max_retries)
+        supervisor.invoke.assert_not_called()
+
+    def test_claim_failure_does_not_replace_a_task_already_claimed_by_another_worker(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+        with (
+            patch("foreman.queue._claim_submitted_task", side_effect=psycopg.errors.InvalidPassword("Denied")) as claim,
+            patch.object(task, "retry") as retry,
+            patch("foreman.queue.psycopg.connect") as connect,
+            patch("foreman.queue._emit_event") as emit,
+        ):
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.rowcount = 0
+            task_id = uuid4()
+            result = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+
+        self.assertEqual(result.state, "IGNORED")
+        claim.assert_called_once()
+        retry.assert_not_called()
+        self.assertIn("AND prompt = %s AND status = 'queued'", db.execute.call_args.args[0])
+        self.assertEqual(db.execute.call_args.args[1], (task_id, "Review."))
+        emit.assert_not_called()
+        supervisor.invoke.assert_not_called()
+
+    def test_claim_retry_publish_failure_is_a_terminal_failure(self):
+        database_url = "postgresql://localhost/foreman"
+        supervisor = Mock(spec=Runnable)
+        task = task_queue(supervisor, database_url=database_url).tasks[RUN_TASK]
+        task_id = uuid4()
+        with (
+            patch("foreman.queue._claim_submitted_task", side_effect=psycopg.OperationalError("DNS unavailable")),
+            patch.object(task, "retry", side_effect=Reject("Broker unavailable")),
+            patch("foreman.queue._fail_queued_task", return_value=True) as mark_failed,
+            patch("foreman.queue._emit_event") as emit,
+        ):
+            result = task.apply(args=("Review.",), kwargs={"submitted": True}, task_id=str(task_id))
+
+        self.assertTrue(result.failed())
+        mark_failed.assert_called_once_with(database_url, task_id, "Review.")
+        emit.assert_called_once_with("task.status", status="failed")
+        supervisor.invoke.assert_not_called()
 
     def test_browser_task_updates_status_if_the_supervisor_fails(self):
         database_url = "postgresql://localhost/foreman"

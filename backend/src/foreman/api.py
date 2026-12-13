@@ -5,8 +5,9 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from uuid import UUID
 
-from anyio import CancelScope, create_task_group
-from fastapi import APIRouter, Depends, FastAPI, WebSocket, WebSocketDisconnect
+import psycopg
+from anyio import CancelScope, create_task_group, to_thread
+from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from langchain_core.runnables import Runnable
 from redis.exceptions import RedisError
@@ -26,13 +27,13 @@ event_routes = APIRouter()
 
 
 @event_routes.get("/tasks/{task_id}/events", dependencies=[Depends(require_task_access)])
-async def task_event_source(task_id: UUID) -> StreamingResponse:
-    return _EventStreamResponse(task_id)
+async def task_event_source(task_id: UUID, request: Request) -> StreamingResponse:
+    return _EventStreamResponse(task_id, request.app.state.database_url)
 
 
 class _EventStreamResponse(StreamingResponse):
-    def __init__(self, task_id: UUID) -> None:
-        self.frames = _sse_frames(task_id)
+    def __init__(self, task_id: UUID, database_url: str | None) -> None:
+        self.frames = _sse_frames(task_id, database_url)
         super().__init__(
             self.frames,
             media_type="text/event-stream",
@@ -48,9 +49,9 @@ class _EventStreamResponse(StreamingResponse):
                 await self.frames.aclose()
 
 
-async def _sse_frames(task_id: UUID) -> AsyncGenerator[str, None]:
+async def _sse_frames(task_id: UUID, database_url: str | None) -> AsyncGenerator[str, None]:
     try:
-        async with aclosing(stream_events(task_id)) as events:
+        async with aclosing(_task_updates(task_id, database_url)) as events:
             async for event in events:
                 yield f"event: {event.type}\ndata: {event.model_dump_json()}\n\n"
     except (RedisError, ValueError):
@@ -69,7 +70,7 @@ async def task_event_socket(websocket: WebSocket, task_id: UUID) -> None:
 
         group.start_soon(watch_disconnect)
         try:
-            async with aclosing(stream_events(task_id)) as events:
+            async with aclosing(_task_updates(task_id, websocket.app.state.database_url)) as events:
                 async for event in events:
                     await websocket.send_json(event.model_dump(mode="json"))
         except WebSocketDisconnect:
@@ -78,6 +79,37 @@ async def task_event_socket(websocket: WebSocket, task_id: UUID) -> None:
             await websocket.close(code=1013)
         finally:
             group.cancel_scope.cancel()
+
+
+async def _task_updates(task_id: UUID, database_url: str | None) -> AsyncGenerator[TaskEvent, None]:
+    failure_sent = False
+    async with aclosing(stream_events(task_id)) as events:
+        async for event in events:
+            if event.type == "task.status" and event.data.get("status") == "failed":
+                if failure_sent:
+                    continue
+                failure_sent = True
+            yield event
+
+            if event.type == "stream.ready" and database_url:
+                failure = await to_thread.run_sync(_stored_failure, database_url, task_id, abandon_on_cancel=True)
+                if failure is not None:
+                    failure_sent = True
+                    yield failure
+
+
+def _stored_failure(database_url: str, task_id: UUID) -> TaskEvent | None:
+    # A missing snapshot must not interrupt live delivery during a database outage.
+    try:
+        with psycopg.connect(database_url, connect_timeout=3, options="-c statement_timeout=3000") as connection:
+            saved = connection.execute("""
+                SELECT updated_at FROM foreman.tasks WHERE id = %s AND status = 'failed'
+            """, (task_id,)).fetchone()
+    except psycopg.Error:
+        return None
+    if saved is not None:
+        return TaskEvent(type="task.status", task_id=task_id, timestamp=saved[0], data={"status": "failed"})
+    return None
 
 
 def create_app(
