@@ -183,7 +183,12 @@ export function MemoryExplorer({ taskId = null, className }: MemoryExplorerProps
 
   return (
     <div className={['memory-explorer', className].filter(Boolean).join(' ')}>
-      <h1>Memory explorer</h1>
+      <header className="workspace-heading">
+        <div>
+          <h1>Memory explorer</h1>
+          <p>Search by meaning to find saved context and past agent results.</p>
+        </div>
+      </header>
       <form className="memory-search" aria-label="Search memories" onSubmit={submit}>
         <div className="memory-search__field">
           <label htmlFor={searchId}>Search by meaning</label>
@@ -221,7 +226,7 @@ export function MemoryExplorer({ taskId = null, className }: MemoryExplorerProps
             </select>
           </div>
         )}
-        <button className="memory-search__submit" type="submit">Search</button>
+        <button className="button button--primary memory-search__submit" type="submit">Search</button>
       </form>
       <MemoryResults key={`${selectedTask}:${search.attempt}`} taskId={selectedTask} query={search.query} />
     </div>

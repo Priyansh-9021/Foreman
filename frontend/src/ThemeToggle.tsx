@@ -21,7 +21,9 @@ export function ThemeToggle({ theme, onThemeChange, className }: ThemeToggleProp
       title={dark ? 'Switch to light mode' : 'Switch to dark olive mode'}
       onClick={() => onThemeChange(dark ? 'light' : 'dark')}
     >
-      <Icon size={17} aria-hidden="true" />
+      <Icon size={18} aria-hidden="true" />
+      <span aria-hidden="true">Dark mode</span>
+      <span className="theme-toggle__track" aria-hidden="true" />
     </button>
   )
 }

@@ -280,11 +280,11 @@ To run prompts from the browser, initialize PostgreSQL and start the API and Cel
 
 Open [Foreman on localhost](http://localhost:5173), enter a prompt, and select **Run task**. Foreman reserves the task UUID, opens the live stream, then sends `POST /tasks` with the prompt and task UUID. The API returns HTTP 202 with the task ID once Celery accepts the request. If the browser cannot confirm submission, **Retry task** uses the original ID and prompt. The graph discovers specialists from the supervisor's plan and highlights each worker and its edge while it runs.
 
-To follow a task submitted elsewhere, enter its UUID and select **Watch task**, or open `?task=<uuid>`. If the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies task requests to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
+To follow a task submitted elsewhere, open **Watch task** in the top bar and enter its UUID, or open `?task=<uuid>`. If the connection drops, active agents show **Awaiting update** until a new event confirms their state. Vite proxies task requests to FastAPI on port 8000 by default. Set `FOREMAN_API_URL` to use a different backend address during development.
 
 The **Event timeline** uses the same connection as the graph. It shows the last 100 received updates for the selected task in arrival order, including tool success or failure and expandable worker output. Scroll up to read earlier events and select **Jump to latest** to follow new ones again. Events published while you were disconnected are unavailable in the timeline.
 
-Use the theme button in the header to switch between light and dark olive. Foreman remembers the choice in this browser and restores it when you return.
+Use **Dark mode** in the sidebar to switch between light and dark olive. The menu button in the top bar opens and closes the sidebar. Foreman remembers the theme in this browser and restores it when you return.
 
 From the frontend directory, run `npm test` for the unit tests and `npm run build` for type checking and a production build.
 

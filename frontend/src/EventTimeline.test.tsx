@@ -19,7 +19,7 @@ describe('EventTimeline', () => {
 
     const panel = screen.getByRole('region', { name: 'Event timeline' })
     expect(panel.classList.contains('workspace-timeline')).toBe(true)
-    expect(screen.getByRole('log').textContent).toBe('Enter a task ID to watch its updates.')
+    expect(screen.getByRole('log').textContent).toBe('Run a task or watch an existing one to see its events.')
     expect(TestEventSource.connections).toHaveLength(0)
   })
 

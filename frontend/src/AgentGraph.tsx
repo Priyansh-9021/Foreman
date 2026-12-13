@@ -8,7 +8,7 @@ import {
   useReactFlow,
 } from '@xyflow/react'
 import type { Edge, Node, NodeHandle, NodeProps, NodeTypes, Viewport } from '@xyflow/react'
-import { Network, Workflow } from 'lucide-react'
+import { Network, Waypoints, Workflow } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { initialGraphState, isActive, reduceGraph } from './agent-graph-state'
@@ -24,21 +24,25 @@ export type AgentGraphProps = {
   theme?: Theme
 }
 
-type AgentData = { name: string; status: AgentStatus; compact: boolean; supervisor?: boolean; tool?: string }
+type AgentData = { name: string; status: AgentStatus; horizontal: boolean; supervisor?: boolean; tool?: string; placeholder?: boolean }
 type FlowAgent = Node<AgentData, 'agent'>
 
-const CARD_WIDTH = 228
-const CARD_HEIGHT = 82
-const COLUMN_GAP = 38
+const CARD_WIDTH = 208
+const CARD_HEIGHT = 76
+const ROW_GAP = 18
+const STEP = CARD_HEIGHT + ROW_GAP
+const COLUMN_GAP = 116
+const VERTICAL_GAP = 48
 const FIT_OPTIONS = { maxZoom: 1, padding: '16%' } as const
 const SUPERVISOR_HANDLES: NodeHandle[] = [
-  { id: 'vertical', type: 'source', position: Position.Bottom, x: CARD_WIDTH / 2, y: CARD_HEIGHT },
-  { id: 'side', type: 'source', position: Position.Left, x: 0, y: CARD_HEIGHT / 2 },
+  { id: 'horizontal', type: 'source', position: Position.Right, x: CARD_WIDTH, y: CARD_HEIGHT / 2 },
+  { id: 'compact', type: 'source', position: Position.Left, x: 0, y: CARD_HEIGHT / 2 },
 ]
 const WORKER_HANDLES: NodeHandle[] = [
-  { id: 'vertical', type: 'target', position: Position.Top, x: CARD_WIDTH / 2, y: 0 },
-  { id: 'side', type: 'target', position: Position.Left, x: 0, y: CARD_HEIGHT / 2 },
+  { id: 'horizontal', type: 'target', position: Position.Left, x: 0, y: CARD_HEIGHT / 2 },
+  { id: 'compact', type: 'target', position: Position.Left, x: 0, y: CARD_HEIGHT / 2 },
 ]
+
 const statusLabel: Record<AgentStatus, string> = {
   idle: 'Idle',
   queued: 'Queued',
@@ -54,22 +58,34 @@ const statusLabel: Record<AgentStatus, string> = {
 
 function AgentNode({ data }: NodeProps<FlowAgent>) {
   const reducedMotion = useReducedMotion()
-  const Icon = data.supervisor ? Workflow : Network
+  const handles = data.supervisor ? SUPERVISOR_HANDLES : WORKER_HANDLES
+  const handle = handles[data.horizontal ? 0 : 1]
+  const port = <Handle id={handle.id} position={handle.position} type={handle.type} isConnectable={false} />
+
+  if (data.placeholder) {
+    return (
+      <div className="agent-node agent-node--placeholder">
+        {port}
+        <Network size={18} aria-hidden="true" />
+        <span>{data.name}</span>
+      </div>
+    )
+  }
+
+  const Icon = data.supervisor ? Waypoints : Network
   return (
     <motion.div
       className="agent-node"
-      data-compact={data.compact}
+      data-supervisor={Boolean(data.supervisor)}
       data-status={data.status}
       data-active={isActive(data.status)}
       role="group"
       aria-label={`${data.name}, ${statusLabel[data.status]}`}
-      initial={reducedMotion ? false : { opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: reducedMotion ? 0 : 0.22 }}
+      initial={reducedMotion ? false : { opacity: 0, y: 7, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.2, 0.75, 0.2, 1] }}
     >
-      {(data.supervisor ? SUPERVISOR_HANDLES : WORKER_HANDLES).map(({ id, position, type }) => (
-        <Handle key={id} id={id} position={position} type={type} isConnectable={false} />
-      ))}
+      {port}
       <span className="agent-node__icon"><Icon size={21} aria-hidden="true" /></span>
       <div className="agent-node__body">
         <div className="agent-node__name" title={data.name}>{data.name}</div>
@@ -84,17 +100,17 @@ function AgentNode({ data }: NodeProps<FlowAgent>) {
 
 const nodeTypes = { agent: AgentNode } satisfies NodeTypes
 
-function FitGraph({ viewport }: { viewport: Viewport | null }) {
+function FitGraph({ viewport, workerCount }: { viewport: Viewport | null; workerCount: number }) {
   const { setViewport, viewportInitialized } = useReactFlow()
   const reducedMotion = useReducedMotion()
-  const applied = useRef<Viewport | null>(null)
+  const applied = useRef<{ viewport: Viewport; workerCount: number } | null>(null)
 
   useEffect(() => {
-    if (!viewportInitialized || !viewport || applied.current === viewport) return
-    const duration = applied.current && !reducedMotion ? 220 : 0
-    applied.current = viewport
-    void setViewport(viewport, { duration })
-  }, [viewportInitialized, setViewport, viewport, reducedMotion])
+    if (!viewportInitialized || !viewport || applied.current?.viewport === viewport) return
+    const rosterChanged = applied.current !== null && applied.current.workerCount !== workerCount
+    applied.current = { viewport, workerCount }
+    void setViewport(viewport, { duration: rosterChanged && !reducedMotion ? 270 : 0 })
+  }, [viewportInitialized, setViewport, viewport, workerCount, reducedMotion])
 
   return null
 }
@@ -110,7 +126,6 @@ function TaskGraph({ taskId, className, theme = 'light' }: AgentGraphProps) {
   const viewport = useRef<HTMLDivElement>(null)
 
   useTaskEvents(taskId, dispatch)
-
   useEffect(() => {
     if (!viewport.current || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
@@ -121,38 +136,39 @@ function TaskGraph({ taskId, className, theme = 'light' }: AgentGraphProps) {
     return () => observer.disconnect()
   }, [])
 
-  const columns = size.width === 0 || size.width >= 820 ? 3 : size.width >= 480 ? 2 : 1
-  const compact = columns === 1
-  const firstRow = compact ? 120 : 152
-  const rowStep = compact ? 104 : 112
+  const horizontal = size.width === 0 || size.width >= 518
   const workerCount = state.workers.length
+  const specialistHeight = CARD_HEIGHT + (Math.max(1, workerCount) - 1) * STEP
+  const supervisorY = horizontal ? (specialistHeight - CARD_HEIGHT) / 2 : 0
+  const specialistX = horizontal ? CARD_WIDTH + COLUMN_GAP : 0
+  const specialistY = horizontal ? 0 : CARD_HEIGHT + VERTICAL_GAP
+  const graphWidth = CARD_WIDTH + specialistX
+  const graphHeight = specialistHeight + specialistY
+
   const defaultViewport = useMemo(() => {
     if (!size.width || !size.height) return null
-    const rows = Math.ceil(workerCount / columns)
-    const graphWidth = CARD_WIDTH + Math.max(0, Math.min(columns, workerCount) - 1) * (CARD_WIDTH + COLUMN_GAP)
-    const graphHeight = CARD_HEIGHT + (rows ? firstRow + (rows - 1) * rowStep : 0)
-    const padding = 32
-    const zoom = Math.max(0.25, Math.min(1, (size.width - padding * 2) / graphWidth, (size.height - padding * 2) / graphHeight))
-    return { x: size.width / 2, y: (size.height - graphHeight * zoom) / 2, zoom }
-  }, [size, workerCount, columns, firstRow, rowStep])
+    const zoom = Math.max(0.25, Math.min(1, (size.width - 48) / graphWidth, (size.height - 62) / graphHeight))
+    return { x: (size.width - graphWidth * zoom) / 2, y: (size.height - graphHeight * zoom) / 2, zoom }
+  }, [size, graphWidth, graphHeight])
 
   const { nodes, edges } = useMemo(() => {
-    const handle = compact ? 'side' : 'vertical'
+    const handle = horizontal ? 'horizontal' : 'compact'
     const nodes: FlowAgent[] = [{
       id: 'supervisor',
       type: 'agent',
       width: CARD_WIDTH,
       height: CARD_HEIGHT,
       handles: SUPERVISOR_HANDLES,
-      position: { x: -CARD_WIDTH / 2, y: 0 },
-      data: { name: 'Supervisor', status: state.supervisor, supervisor: true, compact },
+      position: { x: 0, y: supervisorY },
+      data: { name: 'Supervisor', status: state.supervisor, supervisor: true, horizontal },
     }]
     const edges: Edge[] = []
-    for (const [index, worker] of state.workers.entries()) {
-      const row = Math.floor(index / columns)
-      const column = index % columns
-      const rowCount = Math.min(columns, state.workers.length - row * columns)
-      const id = `worker:${worker.name}`
+    const placeholder = state.workers.length === 0
+    const specialists = placeholder
+      ? [{ name: 'No specialists assigned', status: 'idle' as const, tool: undefined }]
+      : state.workers
+    for (const [index, worker] of specialists.entries()) {
+      const id = placeholder ? 'awaiting-assignment' : `worker:${worker.name}`
       const status = worker.status
       nodes.push({
         id,
@@ -160,11 +176,9 @@ function TaskGraph({ taskId, className, theme = 'light' }: AgentGraphProps) {
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
         handles: WORKER_HANDLES,
-        position: {
-          x: (column - (rowCount - 1) / 2) * (CARD_WIDTH + COLUMN_GAP) - CARD_WIDTH / 2,
-          y: firstRow + row * rowStep,
-        },
-        data: { name: worker.name, status, compact, tool: worker.tool?.name },
+        position: { x: specialistX, y: specialistY + index * STEP },
+        focusable: !placeholder,
+        data: { name: worker.name, status, horizontal, tool: worker.tool?.name, placeholder },
       })
       edges.push({
         id,
@@ -172,22 +186,23 @@ function TaskGraph({ taskId, className, theme = 'light' }: AgentGraphProps) {
         target: id,
         sourceHandle: handle,
         targetHandle: handle,
-        type: compact ? 'smoothstep' : 'default',
+        type: 'smoothstep',
+        focusable: !placeholder,
         animated: isActive(status),
-        className: `agent-edge agent-edge--${status}`,
+        className: `agent-edge agent-edge--${placeholder ? 'placeholder' : status}`,
       })
     }
     return { nodes, edges }
-  }, [columns, compact, firstRow, rowStep, state.supervisor, state.workers])
+  }, [horizontal, supervisorY, specialistX, specialistY, state.supervisor, state.workers])
 
   return (
     <section className={['agent-graph', className].filter(Boolean).join(' ')} aria-label="Agent graph">
-      <div className="agent-graph__header">
-        <h2>Task activity</h2>
+      <header className="agent-graph__header">
+        <h2><span><Workflow size={18} aria-hidden="true" /></span> Agent graph</h2>
         <span className="graph-connection" data-connection={state.connection} role="status">
           <span aria-hidden="true" />{connectionLabel[state.connection]}
         </span>
-      </div>
+      </header>
       <div className="agent-graph__viewport" ref={viewport}>
         <ReactFlow
           nodes={nodes}
@@ -199,16 +214,15 @@ function TaskGraph({ taskId, className, theme = 'light' }: AgentGraphProps) {
           minZoom={0.25}
           maxZoom={1.8}
           zoomOnDoubleClick={false}
+          zoomOnScroll={false}
           forceColorMode={theme}
         >
-          <Background variant={BackgroundVariant.Dots} color="var(--canvas-grid)" gap={22} size={1} />
-          <Controls position="bottom-right" showInteractive={false} fitViewOptions={FIT_OPTIONS} />
-          <FitGraph viewport={defaultViewport} />
+          <Background variant={BackgroundVariant.Dots} color="var(--canvas-grid)" gap={21} size={1.1} />
+          <Controls position="bottom-right" orientation="horizontal" showInteractive={false} fitViewOptions={FIT_OPTIONS} />
+          <FitGraph viewport={defaultViewport} workerCount={workerCount} />
         </ReactFlow>
-        {state.workers.length === 0 && (
-          <p className="agent-graph__empty">
-            {taskId ? 'Specialists appear when the supervisor assigns work.' : 'Enter a task ID to watch its agents.'}
-          </p>
+        {workerCount > 0 && (
+          <p className="agent-graph__count">{workerCount} {workerCount === 1 ? 'specialist' : 'specialists'}</p>
         )}
       </div>
     </section>
