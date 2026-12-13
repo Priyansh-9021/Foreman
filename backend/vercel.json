@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "uv sync --no-dev --extra aws"
+  "installCommand": "uv sync --no-dev --extra aws --extra vercel"
 }

@@ -27,6 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 aws = ["fastembed>=0.7,<1"]
+vercel = ["vercel-celery>=0.8.2,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
