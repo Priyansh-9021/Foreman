@@ -6,6 +6,7 @@ from pathlib import Path
 # The function runs from the deployed source tree without an editable install.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from foreman.deployment import app, celery_app
+from foreman.api import create_app
+from foreman.deployment import database_url, memory, supervisor
 
-__all__ = ["app", "celery_app"]
+app = create_app(database_url=database_url, supervisor=supervisor, memory_embeddings=memory.embeddings)

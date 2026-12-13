@@ -2,12 +2,8 @@
 
 import os
 
-from kombu import Queue
-
 from foreman.agent_memory import agent_memory
-from foreman.api import create_app
 from foreman.llm import llm_client
-from foreman.queue import task_queue
 from foreman.supervisor import WorkerSpec, supervisor_route
 from foreman.tools import tool_registry
 from foreman.worker import worker_agent
@@ -22,7 +18,3 @@ supervisor = supervisor_route(
     {"summarizer": WorkerSpec(summarizer, "Summarizes supplied text.")},
     memory=memory,
 )
-
-app = create_app(database_url=database_url, supervisor=supervisor, memory_embeddings=memory.embeddings)
-celery_app = task_queue(supervisor, database_url=database_url)
-celery_app.conf.task_queues = (Queue(celery_app.conf.task_default_queue),)
