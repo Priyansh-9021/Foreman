@@ -1,6 +1,10 @@
 import json
 import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from textwrap import dedent
 from unittest.mock import Mock, call, patch
 from uuid import uuid4, uuid5
 
@@ -35,6 +39,43 @@ class TaskQueueTests(unittest.TestCase):
             app = task_queue()
             self.assertEqual(app.conf.broker_url, broker)
             self.assertEqual(app.conf.result_backend, backend)
+
+    def test_vercel_discovers_the_worker_before_loading_runtime_configuration(self):
+        env = os.environ.copy()
+        for key in ("DATABASE_URL", "GROQ_API_KEY", "VALKEY_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+            env.pop(key, None)
+        env.update(FOREMAN_LLM_PROVIDER="groq", LANGSMITH_TRACING="false")
+        code = dedent("""
+            import sys
+            from types import ModuleType
+            from unittest.mock import Mock
+
+            from worker import app
+            from foreman.queue import RUN_TASK
+            from foreman.supervisor import SupervisorOutcome
+
+            assert RUN_TASK in app.tasks
+            assert app.conf.task_default_queue in app.amqp.queues
+            assert "foreman.deployment" not in sys.modules
+
+            runtime = ModuleType("foreman.deployment")
+            runtime.supervisor = Mock()
+            runtime.supervisor.invoke.return_value = {
+                "assignments": [], "subtasks": [], "outcome": SupervisorOutcome("completed"),
+            }
+            sys.modules[runtime.__name__] = runtime
+
+            payload = app.tasks[RUN_TASK].apply(args=("Review the notes.",), throw=True).result
+            assert payload["outcome"]["status"] == "completed"
+            assert runtime.supervisor.invoke.call_args.args == ({"task": "Review the notes."},)
+        """)
+        subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            check=True,
+            timeout=30,
+        )
 
     def test_serializes_the_plan_and_pending_approval_transcript(self):
         pending = {
