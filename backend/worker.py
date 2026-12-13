@@ -21,5 +21,5 @@ def _run_supervisor(request: SupervisorInput, config: RunnableConfig) -> Supervi
 
 
 app = task_queue(RunnableLambda(_run_supervisor), database_url=os.getenv("DATABASE_URL"))
-app.conf.task_queues = (Queue(app.conf.task_default_queue),)
+app.conf.update(broker_url="vercel://", task_queues=(Queue(app.conf.task_default_queue),))
 app.set_current()

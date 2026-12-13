@@ -55,6 +55,7 @@ class TaskQueueTests(unittest.TestCase):
             from foreman.supervisor import SupervisorOutcome
 
             assert RUN_TASK in app.tasks
+            assert app.conf.broker_url == "vercel://"
             assert app.conf.task_default_queue in app.amqp.queues
             assert "foreman.deployment" not in sys.modules
 
