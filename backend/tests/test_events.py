@@ -2,11 +2,14 @@ import json
 import os
 import unittest
 from contextlib import aclosing
+from datetime import UTC, datetime
 from threading import Event
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
+import psycopg
 from anyio import sleep_forever
+from fastapi import Request
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -14,7 +17,7 @@ from langchain_core.runnables import Runnable
 from langchain_core.tools import tool
 from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeout
 
-from foreman.api import app, task_event_source
+from foreman.api import app, create_app, task_event_source
 from foreman.events import TaskEvent, stream_events
 from foreman.queue import RUN_TASK, task_queue
 from foreman.supervisor import SupervisorOutcome, SupervisorResult, WorkerSpec, supervisor_route
@@ -90,7 +93,7 @@ class StreamEventsTests(unittest.IsolatedAsyncioTestCase):
                 raise OSError("Disconnected")
 
         with patch("foreman.api.stream_events", source):
-            response = await task_event_source(self.task_id)
+            response = await task_event_source(self.task_id, Request({"type": "http", "app": app}))
             with self.assertRaisesRegex(OSError, "Disconnected"):
                 await response.stream_response(send)
 
@@ -119,6 +122,52 @@ class EventTransportTests(unittest.TestCase):
                 response = client.get(f"/tasks/{uuid4()}/events")
 
         self.assertTrue(response.text.startswith("event: stream.error\n"))
+        self.assertNotIn("private endpoint", response.text)
+
+    def test_both_transports_show_a_saved_failure_when_a_task_is_watched_again(self):
+        task_id = uuid4()
+        failed_at = datetime.now(UTC)
+        api = create_app(database_url="postgresql://localhost/foreman")
+        failure = TaskEvent(type="task.status", task_id=task_id, timestamp=failed_at, data={"status": "failed"})
+
+        async def source(requested_id):
+            yield TaskEvent(type="stream.ready", task_id=requested_id)
+            yield failure
+
+        with (
+            patch("foreman.api.stream_events", source),
+            patch("foreman.api.psycopg.connect") as connect,
+            TestClient(api, base_url="http://localhost", client=("127.0.0.1", 50000)) as client,
+        ):
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.fetchone.return_value = (failed_at,)
+            response = client.get(f"/tasks/{task_id}/events")
+            self.assertEqual(response.text.count("event: task.status\n"), 1)
+            self.assertIn(failure.model_dump_json(), response.text)
+            with client.websocket_connect(f"ws://localhost/tasks/{task_id}/events/ws") as socket:
+                self.assertEqual(socket.receive_json()["type"], "stream.ready")
+                self.assertEqual(socket.receive_json(), failure.model_dump(mode="json"))
+
+        self.assertIn("status = 'failed'", db.execute.call_args.args[0])
+        self.assertEqual(db.execute.call_args.args[1], (task_id,))
+
+    def test_snapshot_database_outage_does_not_prevent_a_live_failure(self):
+        task_id = uuid4()
+        api = create_app(database_url="postgresql://localhost/foreman")
+
+        async def source(requested_id):
+            yield TaskEvent(type="stream.ready", task_id=requested_id)
+            yield TaskEvent(type="task.status", task_id=requested_id, data={"status": "failed"})
+
+        with (
+            patch("foreman.api.stream_events", source),
+            patch("foreman.api.psycopg.connect", side_effect=psycopg.OperationalError("private endpoint")),
+            TestClient(api, base_url="http://localhost", client=("127.0.0.1", 50000)) as client,
+        ):
+            response = client.get(f"/tasks/{task_id}/events")
+
+        self.assertIn("event: stream.ready", response.text)
+        self.assertIn('"status":"failed"', response.text)
         self.assertNotIn("private endpoint", response.text)
 
     def test_websocket_sends_json_and_closes_the_subscription_when_idle_client_leaves(self):

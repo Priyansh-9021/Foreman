@@ -80,6 +80,7 @@ class TaskAuthorizationTests(unittest.TestCase):
         with (
             patch("foreman.task_authorization.task_authorization", return_value=False) as authorize,
             patch("foreman.api.stream_events") as events,
+            patch("foreman.api._stored_failure") as stored_failure,
             patch("foreman.approval_api.resume_after_approval") as decide,
             patch("foreman.memory_api.memory_store") as memories,
         ):
@@ -99,6 +100,7 @@ class TaskAuthorizationTests(unittest.TestCase):
             self.assertEqual(denied.exception.status_code, 404)
             authorize.assert_called_with(self.database_url, task_id=self.task_id, owner_id="alice")
             events.assert_not_called()
+            stored_failure.assert_not_called()
             decide.assert_not_called()
             memories.assert_not_called()
             self.embeddings.embed_query.assert_not_called()
@@ -110,6 +112,7 @@ class TaskAuthorizationTests(unittest.TestCase):
         with (
             patch("foreman.task_authorization.task_authorization", return_value=True),
             patch("foreman.api.stream_events", stream),
+            patch("foreman.api._stored_failure", return_value=None),
         ):
             self.assertIn("event: stream.ready", self.client.get(self.events, headers=self.headers).text)
             with self.client.websocket_connect(self.events + "/ws", headers=self.headers) as socket:
