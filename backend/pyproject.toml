@@ -30,3 +30,9 @@ aws = ["fastembed>=0.7,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.vercel]
+entrypoint = "main:app"
+
+[[tool.vercel.subscribers]]
+entrypoint = "worker:app"
