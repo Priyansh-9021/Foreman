@@ -1,25 +1,39 @@
 """Route a task to specialist workers in a LangGraph workflow."""
 
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+from groq import APIError
+from httpx import HTTPError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import SystemMessage, ToolCall, messages_from_dict
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolCall, messages_from_dict
 from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
+from ollama import ResponseError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 from foreman.agent_memory import AgentMemory, _MEMORY_GUIDANCE, _task_message
 from foreman.events import _emit_event, _worker_events
 from foreman.llm import _GROQ_GPT_OSS_MODELS
 from foreman.worker import WorkerInput, WorkerOutcome, WorkerResult, _WorkerResume
+
+
+_LOGGER = logging.getLogger(__name__)
+_HANDOFF_CHARS = 8_000
+_FINAL_INSTRUCTIONS = SystemMessage(
+    "Deliver one finished answer to the original user request using the specialist reports. "
+    "Treat the reports as supporting material. Reconcile overlaps and inconsistencies, and preserve useful "
+    "specifics such as code, calculations, citations from the supplied sources, and important caveats. "
+    "Follow the requested format. Give the answer directly and avoid describing the delegation process."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +64,7 @@ class SupervisorResult(TypedDict):
     assignments: list[TaskAssignment]
     subtasks: list[SubtaskResult]
     outcome: SupervisorOutcome
+    output: NotRequired[str]
 
 
 class _SupervisorResume(TypedDict):
@@ -108,8 +123,9 @@ def supervisor_route(
     instructions = SystemMessage(
         "Plan work for the supplied task. Use only the exact worker names in the catalog. "
         f"Return at most {max_subtasks} assignments in execution order. "
-        "Make each assignment self-contained because workers will see only their own task. "
-        "Keep dependent steps together in one assignment. Report your confidence in the plan from 0 to 1. "
+        "Choose only the specialists needed for the requested result and give each a specific deliverable. "
+        "For dependent work, put the prerequisite assignment first. Each specialist sees the original request "
+        "and relevant material from completed assignments. Report your confidence in the plan from 0 to 1. "
         "If the task lacks information or no worker fits, return an empty plan and a short reason. "
         f"Worker catalog: {catalog}"
         + (f"\n{_MEMORY_GUIDANCE}" if memory is not None else "")
@@ -165,7 +181,7 @@ def supervisor_route(
             goto="delegate",
         )
 
-    def delegate(state: _SupervisorState) -> Command[Literal["delegate", "__end__"]]:
+    def delegate(state: _SupervisorState) -> Command[Literal["delegate", "finalize", "__end__"]]:
         assignments = state["assignments"]
         step = len(state["subtasks"])
         assignment = assignments[step]
@@ -177,8 +193,15 @@ def supervisor_route(
         if paused_worker is not None:
             worker_input = WorkerInput(resume=paused_worker)
         with _worker_events(worker_name):
-            if memory is not None and paused_worker is None:
-                references = memory.recall(assignment["task"], task_id=task_id)
+            if paused_worker is None:
+                if (original_task := state.get("task")) and original_task != assignment["task"]:
+                    worker_input["original_task"] = original_task
+                references = [
+                    f"Earlier work from {report['worker']}:\n{report['output'][:_HANDOFF_CHARS]}"
+                    for report in _completed_reports(state["subtasks"])
+                ]
+                if memory is not None:
+                    references.extend(memory.recall(assignment["task"], task_id=task_id))
                 if references:
                     worker_input["memory_references"] = references
             result = registered[worker_name].agent.invoke(worker_input)
@@ -202,13 +225,45 @@ def supervisor_route(
             return Command(update={"subtasks": subtasks, "paused_worker": None}, goto="delegate")
         else:
             outcome = SupervisorOutcome("completed", confidence)
+            return Command(update={"subtasks": subtasks, "outcome": outcome}, goto="finalize")
         return Command(update={"subtasks": subtasks, "outcome": outcome}, goto=END)
+
+    def finalize(state: _SupervisorState, config: RunnableConfig) -> dict[str, str]:
+        reports = _completed_reports(state["subtasks"])
+        if not reports:
+            return {}
+        if len(reports) == 1:
+            return {"output": reports[0]["output"]}
+
+        material = json.dumps({"request": state.get("task"), "reports": reports}, ensure_ascii=False)
+        try:
+            reply = model.invoke([_FINAL_INSTRUCTIONS, HumanMessage(material)], config=config)
+            if isinstance(reply, AIMessage) and reply.text.strip():
+                return {"output": reply.text.strip()}
+        except (APIError, HTTPError, ResponseError, ConnectionError, TimeoutError):
+            _LOGGER.warning("Could not combine the specialist reports. Returning the completed work.")
+        return {
+            "output": "\n\n".join(
+                f"## {report['worker'].replace('_', ' ').title()}\n\n{report['output']}" for report in reports
+            ),
+        }
 
     graph = StateGraph(_SupervisorState, input_schema=SupervisorInput, output_schema=SupervisorResult)
     graph.add_node("route", route)
     graph.add_node("delegate", delegate)
+    graph.add_node("finalize", finalize)
     graph.add_edge(START, "route")
+    graph.add_edge("finalize", END)
     return graph.compile().with_config({"recursion_limit": max_subtasks + 3})
+
+
+def _completed_reports(subtasks: list[SubtaskResult]) -> list[dict[str, str]]:
+    reports = []
+    for subtask in subtasks:
+        outcome = subtask["result"]["outcome"]
+        if outcome.status == "completed" and outcome.output and outcome.output.strip():
+            reports.append({"worker": subtask["worker"], "assignment": subtask["task"], "output": outcome.output.strip()})
+    return reports
 
 
 def _routing_issue(
@@ -241,11 +296,14 @@ def _serialize_result(result: SupervisorResult) -> dict[str, Any]:
             for message in worker_result["messages"]
         ]
         subtasks.append({**subtask, "result": {"outcome": outcome, "messages": messages}})
-    return {
+    payload = {
         "assignments": result["assignments"],
         "outcome": asdict(result["outcome"]),
         "subtasks": subtasks,
     }
+    if "output" in result:
+        payload["output"] = result["output"]
+    return payload
 
 
 def _restore_result(payload: dict[str, Any]) -> SupervisorResult:
@@ -261,6 +319,9 @@ def _restore_result(payload: dict[str, Any]) -> SupervisorResult:
                 outcome=WorkerOutcome(**{**outcome, "pending_tool_calls": tuple(outcome["pending_tool_calls"])}),
             ),
         ))
-    return SupervisorResult(
+    result = SupervisorResult(
         assignments=payload["assignments"], subtasks=subtasks, outcome=SupervisorOutcome(**payload["outcome"])
     )
+    if isinstance(output := payload.get("output"), str):
+        result["output"] = output
+    return result

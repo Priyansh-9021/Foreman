@@ -9,8 +9,8 @@ from kombu.exceptions import OperationalError
 
 from foreman.api import create_app
 from foreman.queue import RUN_TASK
-from foreman.submission import TaskSubmissionConflict, reserve_task, submit_task
-from foreman.task_authorization import TaskAccessDenied
+from foreman.submission import TaskSubmissionConflict, read_task_result, reserve_task, submit_task
+from foreman.task_authorization import ProxyAuthorization, TaskAccessDenied
 
 
 class SubmitTaskTests(unittest.TestCase):
@@ -107,6 +107,48 @@ class TaskSubmissionApiTests(unittest.TestCase):
         submit = patch("foreman.submission_api.submit_task", autospec=True, return_value=self.task_id)
         self.submit = submit.start()
         self.addCleanup(submit.stop)
+
+    def test_saved_output_is_readable_only_by_its_authenticated_owner(self):
+        policy = ProxyAuthorization("a" * 32, "https://foreman.example")
+        app = create_app(database_url=SubmitTaskTests.database_url, authorization=policy)
+        client = TestClient(app, base_url=policy.origin)
+        path = f"/tasks/{self.task_id}/result"
+        saved = ("completed", {"output": "The final answer.", "subtasks": [{"private_trace": "worker transcript"}]})
+        with patch("foreman.submission.psycopg.connect") as connect:
+            connection = connect.return_value.__enter__.return_value
+
+            def select(query, parameters):
+                self.assertIn("owner_id IS NOT DISTINCT FROM %s", query)
+                cursor = Mock()
+                cursor.fetchone.return_value = saved if parameters == (self.task_id, "alice") else None
+                return cursor
+
+            connection.execute.side_effect = select
+            self.assertEqual(client.get(path).status_code, 401)
+            connect.assert_not_called()
+            self.assertEqual(client.get(path, headers={
+                "X-Foreman-Proxy-Key": policy.key, "X-Foreman-User": "bob",
+            }).status_code, 404)
+            response = client.get(path, headers={"X-Foreman-Proxy-Key": policy.key, "X-Foreman-User": "alice"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json(), {"task_id": str(self.task_id), "status": "completed", "output": "The final answer."})
+
+    def test_task_results_support_existing_runs_and_human_resolutions(self):
+        old_task = {"subtasks": [{"result": {"outcome": {"status": "completed", "output": "Earlier answer."}}}]}
+        cases = [
+            (("completed", old_task), ("completed", "Earlier answer.")),
+            (("completed", {**old_task, "human_resolution": "Resolved by a human."}), ("completed", "Resolved by a human.")),
+            (("awaiting_approval", old_task), ("awaiting_approval", None)),
+            (("failed", old_task), ("failed", None)),
+        ]
+        with patch("foreman.submission.psycopg.connect") as connect:
+            db = connect.return_value.__enter__.return_value
+            for saved, expected in cases:
+                with self.subTest(status=saved[0]):
+                    db.execute.return_value.fetchone.return_value = saved
+                    self.assertEqual(read_task_result(SubmitTaskTests.database_url, task_id=self.task_id), expected)
 
     def test_returns_http_202_and_the_watched_task_id(self):
         response = self.client.post("/tasks", json=self.body)

@@ -171,9 +171,14 @@ class ResumeAfterApprovalTests(unittest.TestCase):
         )
         self.assertEqual([call.args for call in self.read.call_args_list], [("before",), ("during",)])
         self.publish.assert_called_once_with("example")
-        self.before.invoke.assert_called_once_with({"task": "Review the draft."})
-        self.after.invoke.assert_called_once_with({"task": "Verify the draft."})
+        self.before.invoke.assert_called_once_with({"task": "Review the draft.", "original_task": self.prompt})
+        self.after.invoke.assert_called_once_with({
+            "task": "Verify the draft.",
+            "original_task": self.prompt,
+            "memory_references": ["Earlier work from reviewer:\nReviewed", "Earlier work from editor:\nPublished the draft."],
+        })
         self.planner.with_structured_output.return_value.invoke.assert_called_once()
+        self.assertIn("Published the draft.", receipt.result["output"])
         self.assertEqual(self.finish_db.execute.call_args.args[1][1].obj, receipt.result)
 
     def test_approval_resume_uses_the_saved_worker_context_and_current_task_id(self):

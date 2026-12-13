@@ -39,6 +39,7 @@ class _WorkerResume(TypedDict):
 
 class WorkerInput(TypedDict, total=False):
     task: str
+    original_task: str
     memory_references: list[str]
     resume: _WorkerResume
 
@@ -91,7 +92,10 @@ def worker_agent(
                 raise ValueError("A worker task must be nonempty text.")
             references = state.get("memory_references", [])
             system = f"{instructions}\n{_MEMORY_GUIDANCE}" if references else instructions
-            messages = [SystemMessage(system), _task_message(task, references)]
+            messages = [
+                SystemMessage(system),
+                _task_message(task, references, original_task=state.get("original_task")),
+            ]
 
         reply = chat.invoke(messages, config=config)
         if not isinstance(reply, AIMessage):

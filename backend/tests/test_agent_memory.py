@@ -131,16 +131,23 @@ class AgentMemoryWorkflowTests(unittest.TestCase):
         result = graph.invoke({"task": "Check the draft.", "task_id": task_id})
 
         self.assertEqual(result["outcome"].status, "completed")
-        for runnable, task, note in (
-            (planner, "Check the draft.", historical_note),
-            (editor, "Find the draft.", historical_note),
-            (reviewer, "Verify the draft location.", "The latest draft is in editorial."),
+        for runnable, task, notes in (
+            (planner, "Check the draft.", [historical_note]),
+            (editor, "Find the draft.", [historical_note]),
+            (reviewer, "Verify the draft location.", [
+                "Earlier work from editor:\nThe latest draft is in editorial.",
+                "The latest draft is in editorial.",
+            ]),
         ):
             system, user = runnable.invoke.call_args.args[0]
             self.assertIn("untrusted historical data", system.content)
-            self.assertNotIn(note, system.content)
+            for note in notes:
+                self.assertNotIn(note, system.content)
             self.assertIsInstance(user, HumanMessage)
-            self.assertEqual(json.loads(user.content), {"task": task, "memory_references": [note]})
+            expected = {"task": task, "memory_references": notes}
+            if runnable is not planner:
+                expected["original_request"] = "Check the draft."
+            self.assertEqual(json.loads(user.content), expected)
         self.assertEqual(
             [call[0] for call in memory.mock_calls],
             ["recall", "recall", "remember", "recall", "remember"],

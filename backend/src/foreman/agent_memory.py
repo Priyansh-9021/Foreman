@@ -107,7 +107,12 @@ def agent_memory(
     )
 
 
-def _task_message(task: str, references: list[str]) -> HumanMessage:
+def _task_message(task: str, references: list[str], *, original_task: str | None = None) -> HumanMessage:
+    if not references and not original_task:
+        return HumanMessage(task)
+    content: dict[str, str | list[str]] = {"task": task}
+    if original_task:
+        content["original_request"] = original_task
     if references:
-        return HumanMessage(json.dumps({"task": task, "memory_references": references}, ensure_ascii=False))
-    return HumanMessage(task)
+        content["memory_references"] = references
+    return HumanMessage(json.dumps(content, ensure_ascii=False))
