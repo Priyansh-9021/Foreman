@@ -1,7 +1,8 @@
-import { Archive, ScanSearch, SquarePen, Waypoints, Workflow } from 'lucide-react'
+import { Archive, LogOut, ScanSearch, SquarePen, Waypoints, Workflow } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
+import type { WorkspaceAccount } from './AuthGate'
 import { ThemeToggle } from './ThemeToggle'
 import type { Theme } from './theme-preference'
 
@@ -12,6 +13,7 @@ type WorkspaceShellProps = {
   onNewTask: () => void
   onWatchTask: () => void
   watchDisabled: boolean
+  account?: WorkspaceAccount
   children: ReactNode
 }
 
@@ -32,7 +34,7 @@ function subscribeToWidth(notify: () => void) {
 }
 
 export function WorkspaceShell({
-  showMemory, theme, onThemeChange, onNewTask, onWatchTask, watchDisabled, children,
+  showMemory, theme, onThemeChange, onNewTask, onWatchTask, watchDisabled, account, children,
 }: WorkspaceShellProps) {
   const narrow = useSyncExternalStore(subscribeToWidth, isNarrow)
   const [desktopOpen, setDesktopOpen] = useState(true)
@@ -137,6 +139,15 @@ export function WorkspaceShell({
             })}
           </nav>
           <div className="sidebar__footer">
+            {account && (
+              <div className="sidebar-account">
+                <span className="sidebar-account__email">{account.email}</span>
+                <button type="button" disabled={account.signingOut} onClick={account.signOut}>
+                  <LogOut size={16} aria-hidden="true" /> {account.signingOut ? 'Signing out…' : 'Sign out'}
+                </button>
+                {account.error && <p role="alert">{account.error}</p>}
+              </div>
+            )}
             <ThemeToggle theme={theme} onThemeChange={onThemeChange} />
           </div>
         </aside>
