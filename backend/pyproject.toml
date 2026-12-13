@@ -24,6 +24,7 @@ dependencies = [
     "PyJWT>=2.10,<3",
     "redis>=6,<9",
     "uvicorn[standard]>=0.34,<1",
+    "vercel-celery>=0.8.2,<1",
 ]
 
 [project.optional-dependencies]
