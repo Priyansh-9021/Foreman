@@ -335,6 +335,10 @@ memory_store(os.environ["DATABASE_URL"], SaveMemory(text, embedding=vector, embe
 
 ## Authorize a shared deployment
 
+For built-in JWT sessions, Google sign-in, and Gmail verification and recovery, see [Authentication and account recovery](docs/authentication.md).
+
+### Use an identity proxy
+
 Run the database initializer again to add task ownership. Keep FastAPI on loopback behind an HTTPS reverse proxy that authenticates every request. Set `FOREMAN_PUBLIC_ORIGIN` to the public HTTPS origin without a trailing slash. Generate a secret using Python's `secrets.token_urlsafe(32)` and set it as `FOREMAN_AUTH_PROXY_KEY` on FastAPI and the proxy. Keep that value server-side. Without proxy configuration, the API only accepts local requests.
 
 The example [Caddyfile](deploy/Caddyfile) serves the frontend and the API on one origin. Build the frontend with `npm run build`, set `FOREMAN_PUBLIC_HOST` to the site's hostname, and set `FOREMAN_CADDY_USERS_FILE` to a file outside the public web root. Put one username and password hash per line, using `caddy hash-password` to generate each hash. Usernames are stable owner IDs and may contain letters, digits, dots, underscores, hyphens, and `@`, starting with a letter or digit. Run `caddy run --config deploy/Caddyfile` from the repository root. [Caddy authentication](https://caddyserver.com/docs/caddyfile/directives/basic_auth)

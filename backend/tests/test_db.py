@@ -30,7 +30,7 @@ class InitDbSchemaTests(unittest.TestCase):
 
         ddl = schema.args[0].as_string()
         self.assertIn("CREATE SCHEMA IF NOT EXISTS foreman", ddl)
-        for table in ("tasks", "approvals", "memories"):
+        for table in ("tasks", "approvals", "memories", "auth_users", "auth_email_proofs", "auth_sessions"):
             with self.subTest(table=table):
                 self.assertIn(f"CREATE TABLE IF NOT EXISTS foreman.{table}", ddl)
         self.assertIn('embedding "vector extensions"."vector"', ddl)

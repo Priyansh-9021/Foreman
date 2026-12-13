@@ -13,6 +13,9 @@ import psycopg
 from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 
+from foreman.auth import check_origin, session_from_request
+from foreman.auth_config import AuthConfig
+
 
 _USER_HEADER = "x-foreman-user"
 _KEY_HEADER = "x-foreman-proxy-key"
@@ -66,6 +69,15 @@ def _loopback(host: str | None) -> bool:
 
 
 def request_user(connection: HTTPConnection) -> str | None:
+    config: AuthConfig | None = connection.app.state.jwt_auth
+    if config is not None:
+        check_origin(connection, config)
+        session = session_from_request(connection, config, connection.app.state.database_url)
+        if session is None:
+            raise HTTPException(401, "Sign in to access Foreman.")
+        connection.state.foreman_session = session
+        return str(session.account.id)
+
     policy: ProxyAuthorization | None = connection.app.state.task_auth
     keys = connection.headers.getlist(_KEY_HEADER)
     users = connection.headers.getlist(_USER_HEADER)

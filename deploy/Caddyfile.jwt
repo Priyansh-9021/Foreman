@@ -1,0 +1,17 @@
+{$FOREMAN_PUBLIC_HOST} {
+	header Referrer-Policy no-referrer
+
+	@api path /auth /auth/* /tasks /tasks/* /memories /memories/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up -X-Foreman-User
+			header_up -X-Foreman-Proxy-Key
+			stream_timeout 15m
+		}
+	}
+
+	handle {
+		root * frontend/dist
+		file_server
+	}
+}

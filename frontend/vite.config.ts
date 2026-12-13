@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      '/auth': apiUrl,
       '/tasks': apiUrl,
       '/memories': apiUrl,
     },

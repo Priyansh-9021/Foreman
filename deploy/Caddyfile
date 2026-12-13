@@ -4,7 +4,7 @@
 			import {$FOREMAN_CADDY_USERS_FILE}
 		}
 
-		@api path /tasks /tasks/* /memories /memories/*
+		@api path /auth /auth/* /tasks /tasks/* /memories /memories/*
 		handle @api {
 			reverse_proxy 127.0.0.1:8000 {
 				header_up X-Foreman-User {http.auth.user.id}

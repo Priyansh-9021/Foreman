@@ -5,12 +5,15 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/manrope'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import { AgentGraph } from './AgentGraph'
+import { AuthGate } from './AuthGate'
+import type { WorkspaceAccount } from './AuthGate'
 import { ApprovalModal } from './ApprovalModal'
 import { EventTimeline } from './EventTimeline'
 import { MemoryExplorer } from './MemoryExplorer'
 import { WatchTaskDialog, taskIdFrom } from './WatchTaskDialog'
 import { WorkspaceShell } from './WorkspaceShell'
 import { useThemePreference } from './theme-preference'
+import type { Theme } from './theme-preference'
 import { MAX_PROMPT_LENGTH, useTaskSubmission } from './task-submission'
 import './site.css'
 
@@ -38,8 +41,13 @@ function isMemoryView() {
   return window.location.hash === '#memories'
 }
 
-function App() {
-  const { theme, changeTheme } = useThemePreference()
+function App({
+  account, theme, changeTheme,
+}: {
+  account?: WorkspaceAccount
+  theme: Theme
+  changeTheme: (theme: Theme) => void
+}) {
   const showMemory = useSyncExternalStore(subscribeToView, isMemoryView)
   const [taskId, setTaskId] = useState(() => taskIdFrom(new URLSearchParams(window.location.search).get('task')))
   const [prompt, setPrompt] = useState('')
@@ -84,6 +92,7 @@ function App() {
       onNewTask={newTask}
       onWatchTask={() => setWatchOpen(true)}
       watchDisabled={submission.busy}
+      account={account}
     >
       <div className="workspace-notices"><ApprovalModal key={watchAttempt} taskId={taskId} /></div>
       <section className="monitor-view" aria-labelledby="monitor-title" hidden={showMemory}>
@@ -181,6 +190,15 @@ function App() {
   )
 }
 
+function Foreman() {
+  const { theme, changeTheme } = useThemePreference()
+  return (
+    <AuthGate>
+      {(account) => <App key={account?.id} account={account} theme={theme} changeTheme={changeTheme} />}
+    </AuthGate>
+  )
+}
+
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><MotionConfig reducedMotion="user"><App /></MotionConfig></StrictMode>,
+  <StrictMode><MotionConfig reducedMotion="user"><Foreman /></MotionConfig></StrictMode>,
 )
