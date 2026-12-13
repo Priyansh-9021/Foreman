@@ -12,6 +12,7 @@ dependencies = [
     "celery[redis]>=5.6,<6",
     "email-validator>=2.2,<3",
     "fastapi>=0.115,<1",
+    "fastembed>=0.7,<1",
     "google-auth[requests]>=2.38,<3",
     "httpx>=0.28,<1",
     "langchain-core>=1.4.7,<2",
@@ -23,10 +24,18 @@ dependencies = [
     "PyJWT>=2.10,<3",
     "redis>=6,<9",
     "uvicorn[standard]>=0.34,<1",
+    "vercel-celery>=0.8.2,<1",
 ]
 
 [project.optional-dependencies]
-aws = ["fastembed>=0.7,<1"]
+# Retain the extra name for existing deployment commands.
+aws = []
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.vercel]
+entrypoint = "main:app"
+
+[[tool.vercel.subscribers]]
+entrypoint = "worker:app"

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/tasks", "destination": "https://foreman-priyansh-api.vercel.app/tasks" },
+    { "source": "/memories", "destination": "https://foreman-priyansh-api.vercel.app/memories" },
+    { "source": "/auth/:path*", "destination": "https://foreman-priyansh-api.vercel.app/auth/:path*" },
+    { "source": "/tasks/:path*", "destination": "https://foreman-priyansh-api.vercel.app/tasks/:path*" },
+    { "source": "/memories/:path*", "destination": "https://foreman-priyansh-api.vercel.app/memories/:path*" }
+  ]
+}
