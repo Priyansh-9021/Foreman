@@ -1,5 +1,6 @@
-"""Reserve a task ID and publish it to the existing Celery queue."""
+"""Reserve, queue, and read browser tasks."""
 
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -14,6 +15,36 @@ MAX_PROMPT_LENGTH = 10_000
 
 class TaskSubmissionConflict(ValueError):
     """The ID is already bound to a different prompt."""
+
+
+def read_task_result(
+    database_url: str, *, task_id: UUID, owner_id: str | None = None,
+) -> tuple[str, str | None]:
+    """Return the saved status and output of a task owned by the caller."""
+    with psycopg.connect(database_url, connect_timeout=5) as connection:
+        saved = connection.execute("""
+            SELECT status, result FROM foreman.tasks
+            WHERE id = %s AND owner_id IS NOT DISTINCT FROM %s
+        """, (task_id, owner_id)).fetchone()
+    if saved is None:
+        raise TaskAccessDenied("Task not found.")
+    status, result = saved
+    return status, _saved_output(result) if status == "completed" else None
+
+
+def _saved_output(result: dict[str, Any] | None) -> str | None:
+    if not result:
+        return None
+    for key in ("human_resolution", "output"):
+        if isinstance(text := result.get(key), str) and text.strip():
+            return text
+    # Completed tasks created before synthesis have output in each worker result.
+    outputs = []
+    for subtask in result.get("subtasks", []):
+        outcome = subtask["result"]["outcome"]
+        if outcome["status"] == "completed" and isinstance(text := outcome.get("output"), str) and text.strip():
+            outputs.append(text)
+    return "\n\n".join(outputs) or None
 
 
 def _validated_prompt(prompt: str) -> str:

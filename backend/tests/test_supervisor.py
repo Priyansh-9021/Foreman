@@ -1,12 +1,14 @@
+import json
 import unittest
 from unittest.mock import Mock, call
 
+from httpx import ReadTimeout
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 from langchain_core.tools import tool
 
-from foreman.supervisor import SupervisorOutcome, WorkerSpec, supervisor_route
+from foreman.supervisor import SupervisorOutcome, WorkerSpec, _restore_result, _serialize_result, supervisor_route
 from foreman.tools import ToolSpec, tool_registry
 from foreman.worker import WorkerOutcome, WorkerResult, worker_agent
 
@@ -39,21 +41,49 @@ class SupervisorRouteTests(unittest.TestCase):
         second = WorkerResult(messages=[], outcome=WorkerOutcome("completed", output="Introduction revised."))
         self.researcher.invoke.return_value = first
         self.editor.invoke.return_value = second
+        self.model.invoke.return_value = AIMessage(content="The revised introduction reflects the reviewed evidence.")
+        request = "Review the notes and revise the draft."
 
-        result = supervisor.invoke({"task": "Review the notes and revise the draft."})
+        result = supervisor.invoke({"task": request})
 
         self.assertEqual(result["outcome"], SupervisorOutcome("completed", 0.7))
+        self.assertEqual(result["output"], "The revised introduction reflects the reviewed evidence.")
+        self.assertEqual(_restore_result(_serialize_result(result))["output"], result["output"])
+        final_material = json.loads(self.model.invoke.call_args.args[0][1].content)
+        self.assertEqual(final_material["request"], request)
+        self.assertEqual([item["output"] for item in final_material["reports"]], ["Evidence reviewed.", "Introduction revised."])
         self.assertEqual(result["assignments"], [self.research, self.edit])
         self.assertEqual(result["subtasks"], [{**self.research, "result": first}, {**self.edit, "result": second}])
         self.assertEqual(self.agents.mock_calls, [
-            call.researcher.invoke({"task": self.research["task"]}),
-            call.editor.invoke({"task": self.edit["task"]}),
+            call.researcher.invoke({"task": self.research["task"], "original_task": request}),
+            call.editor.invoke({
+                "task": self.edit["task"],
+                "original_task": request,
+                "memory_references": ["Earlier work from researcher:\nEvidence reviewed."],
+            }),
         ])
         system, task = self.planner.invoke.call_args.args[0]
         self.assertIsInstance(system, SystemMessage)
         self.assertIn('"researcher": "Review supplied evidence."', system.text)
         self.assertEqual(task, HumanMessage("Review the notes and revise the draft."))
         self.assertEqual(self.model.with_structured_output.call_args.kwargs, {"include_raw": True})
+
+    def test_preserves_completed_work_when_synthesis_times_out(self):
+        supervisor = supervisor_route(self.model, self.workers)
+        self.set_plan([self.research, self.edit])
+        self.researcher.invoke.return_value = WorkerResult(
+            messages=[], outcome=WorkerOutcome("completed", output="Evidence reviewed.")
+        )
+        self.editor.invoke.return_value = WorkerResult(
+            messages=[], outcome=WorkerOutcome("completed", output="Introduction revised.")
+        )
+        self.model.invoke.side_effect = ReadTimeout("Temporary provider timeout")
+
+        with self.assertLogs("foreman.supervisor", level="WARNING"):
+            result = supervisor.invoke({"task": "Review and edit the draft."})
+
+        self.assertEqual(result["outcome"].status, "completed")
+        self.assertEqual(result["output"], "## Researcher\n\nEvidence reviewed.\n\n## Editor\n\nIntroduction revised.")
 
     def test_escalates_low_confidence_before_dispatching(self):
         supervisor = supervisor_route(self.model, self.workers, min_confidence=0.8)
@@ -152,6 +182,8 @@ class SupervisorRouteTests(unittest.TestCase):
 
         self.assertEqual(result["outcome"].status, "completed")
         self.assertEqual(result["subtasks"][0]["result"]["outcome"].output, "Two words.")
+        self.assertEqual(result["output"], "Two words.")
+        self.model.invoke.assert_not_called()
         self.assertEqual(worker_chat.invoke.call_count, 4)
 
     def test_invalid_limits_and_blank_task_fail_before_routing(self):

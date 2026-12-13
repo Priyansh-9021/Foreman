@@ -1,6 +1,6 @@
 import { ArrowUpRight, LoaderCircle, SquarePen } from 'lucide-react'
 import { MotionConfig } from 'motion/react'
-import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/manrope'
 import '@fontsource/ibm-plex-mono/latin-400.css'
@@ -16,6 +16,8 @@ import { useThemePreference } from './theme-preference'
 import type { Theme } from './theme-preference'
 import { MAX_PROMPT_LENGTH, useTaskSubmission } from './task-submission'
 import './site.css'
+
+const TaskOutput = lazy(() => import('./TaskOutput').then(({ TaskOutput }) => ({ default: TaskOutput })))
 
 const submissionMessages = {
   idle: '',
@@ -99,7 +101,7 @@ function App({
         <header className="workspace-heading workspace-enter">
           <div>
             <h1 id="monitor-title">Task monitor</h1>
-            <p>Send work to your agents and review tool calls that need your approval.</p>
+            <p>Assign work to your specialists and follow the run through to its final answer.</p>
           </div>
           {taskId && (
             <div className="watched-task" title={taskId}>
@@ -161,6 +163,12 @@ function App({
             </div>
           </div>
         </form>
+
+        {!showMemory && taskId && (
+          <Suspense fallback={null}>
+            <TaskOutput key={`output-${watchAttempt}`} taskId={taskId} />
+          </Suspense>
+        )}
 
         <div className="task-monitor workspace-enter" key={watchAttempt}>
           <AgentGraph taskId={taskId} theme={theme} />
