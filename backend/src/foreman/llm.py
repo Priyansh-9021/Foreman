@@ -8,6 +8,9 @@ from langchain_groq import ChatGroq
 from langchain_ollama import ChatOllama
 
 
+_GROQ_GPT_OSS_MODELS = frozenset(("openai/gpt-oss-20b", "openai/gpt-oss-120b"))
+
+
 def _chat_provider(provider: str | None = None) -> str:
     selected = provider or os.getenv("FOREMAN_LLM_PROVIDER") or ("groq" if os.getenv("GROQ_API_KEY") else "ollama")
     if selected not in ("groq", "ollama"):
@@ -31,7 +34,7 @@ def llm_client(
             raise ValueError("Set GROQ_API_KEY to use the Groq chat provider.")
         groq_model = model or os.getenv("GROQ_MODEL") or "openai/gpt-oss-20b"
         options = {}
-        if groq_model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+        if groq_model in _GROQ_GPT_OSS_MODELS:
             options = {"reasoning_effort": "low", "model_kwargs": {"include_reasoning": False}}
         if base_url is not None:
             options["base_url"] = base_url
