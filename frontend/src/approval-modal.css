@@ -12,7 +12,7 @@
   font-weight: 650;
 }
 
-.approval-trigger { margin: 0 0 14px; }
+.approval-trigger { margin: 0 0 16px; }
 .approval-trigger:hover, .approval-notice button:hover { background: var(--hover-bg); }
 
 .approval-notice {
@@ -20,42 +20,44 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  width: fit-content;
   margin: 0 0 14px;
-  color: var(--text-link);
+  padding: 8px 11px;
+  border: 1px solid var(--success-border);
+  border-radius: 8px;
+  background: var(--success-bg);
+  color: var(--success-text);
   font-size: 0.8125rem;
   line-height: 1.5;
 }
 
-.approval-notice[data-error='true'] { color: var(--danger-text); }
+.approval-notice[data-error='true'] {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
 
 .approval-dialog {
-  width: min(calc(100% - 32px), 552px);
+  width: min(calc(100% - 32px), 576px);
   max-height: calc(100dvh - 32px);
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--panel-border);
-  border-radius: 21px;
+  border-radius: var(--panel-radius);
   background: var(--panel-bg);
   color: var(--text);
   box-shadow: var(--dialog-shadow);
 }
 
-.approval-dialog[open] { animation: approval-enter 180ms ease-out; }
-
-.approval-dialog::backdrop {
-  background: var(--backdrop);
-  backdrop-filter: blur(3px);
-}
-
 .approval-dialog__content { padding: 24px; }
 
 .approval-dialog__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
   gap: 12px;
-  margin-bottom: 13px;
+  margin-bottom: 16px;
 }
 
 .approval-dialog__icon,
@@ -81,18 +83,17 @@
 .approval-dialog__close:hover { background: var(--hover-bg); }
 
 .approval-dialog h2 {
-  margin: 0;
-  font-family: 'Instrument Serif', Georgia, serif;
-  font-size: clamp(2.15rem, 7vw, 2.75rem);
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
+  margin: 1px 0 0;
+  font-size: clamp(1.15rem, 5vw, 1.65rem);
+  font-weight: 820;
+  letter-spacing: -.045em;
+  line-height: 1.15;
 }
 
 .approval-dialog h2:focus { outline: none; }
 
 .approval-dialog__reason {
-  margin: 9px 0 12px;
+  margin: 7px 0 0;
   color: var(--text-muted);
   font-size: 0.875rem;
   line-height: 1.55;
@@ -263,16 +264,9 @@
 .approval-dialog__approve { background: var(--primary); color: var(--on-primary); }
 .approval-dialog__approve:not(:disabled):hover { background: var(--primary-hover); }
 
-@keyframes approval-enter {
-  from { opacity: 0; transform: translateY(7px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 @media (max-width: 460px) {
   .approval-dialog__content { padding: 18px; }
   .approval-dialog__footer { padding: 12px 18px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .approval-dialog[open] { animation: none; }
+  .approval-dialog__header { gap: 8px; }
+  .approval-dialog__icon { width: 36px; height: 36px; }
 }

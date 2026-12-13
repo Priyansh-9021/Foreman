@@ -1,19 +1,26 @@
-import { ArrowRight, Play, Workflow, X } from 'lucide-react'
-import { StrictMode, useState, useSyncExternalStore } from 'react'
-import type { FormEvent } from 'react'
+import { ArrowUpRight, LoaderCircle, SquarePen } from 'lucide-react'
+import { MotionConfig } from 'motion/react'
+import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/inter'
-import '@fontsource/instrument-serif/latin-400.css'
+import '@fontsource-variable/manrope'
+import '@fontsource/ibm-plex-mono/latin-400.css'
 import { AgentGraph } from './AgentGraph'
 import { ApprovalModal } from './ApprovalModal'
 import { EventTimeline } from './EventTimeline'
 import { MemoryExplorer } from './MemoryExplorer'
-import { ThemeToggle } from './ThemeToggle'
+import { WatchTaskDialog, taskIdFrom } from './WatchTaskDialog'
+import { WorkspaceShell } from './WorkspaceShell'
 import { useThemePreference } from './theme-preference'
 import { MAX_PROMPT_LENGTH, useTaskSubmission } from './task-submission'
 import './site.css'
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const submissionMessages = {
+  idle: '',
+  reserving: 'Preparing task…',
+  connecting: 'Connecting to live updates…',
+  submitting: 'Sending to the queue…',
+  submitted: 'Task submitted',
+}
 
 function setTaskUrl(taskId: string | null) {
   const url = new URL(window.location.href)
@@ -34,147 +41,146 @@ function isMemoryView() {
 function App() {
   const { theme, changeTheme } = useThemePreference()
   const showMemory = useSyncExternalStore(subscribeToView, isMemoryView)
-  const [taskId, setTaskId] = useState(() => {
-    const id = new URLSearchParams(window.location.search).get('task')
-    return id && UUID.test(id) ? id.toLowerCase() : null
-  })
-  const [draft, setDraft] = useState(taskId ?? '')
+  const [taskId, setTaskId] = useState(() => taskIdFrom(new URLSearchParams(window.location.search).get('task')))
   const [prompt, setPrompt] = useState('')
   const [watchAttempt, setWatchAttempt] = useState(0)
-  const [invalid, setInvalid] = useState(false)
+  const [watchOpen, setWatchOpen] = useState(false)
+  const [focusComposer, setFocusComposer] = useState(false)
+  const composer = useRef<HTMLTextAreaElement>(null)
 
   function watch(id: string, reconnect = true) {
-    setInvalid(false)
-    setDraft(id)
     if (reconnect) setWatchAttempt((attempt) => attempt + 1)
     setTaskId(id)
     setTaskUrl(id)
   }
 
   const submission = useTaskSubmission(watch)
-  const retry = submission.state.phase === 'failed' && submission.state.task?.prompt === prompt.trim()
+  const state = submission.state
+  const failed = state.phase === 'failed'
+  const retry = failed && state.task?.prompt === prompt.trim()
+  const feedback = failed ? state.message : submissionMessages[state.phase]
 
-  function watchTask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (submission.busy) return
-    const id = draft.trim().toLowerCase()
-    if (!UUID.test(id)) {
-      setInvalid(true)
-      return
+  useEffect(() => {
+    if (focusComposer && !showMemory && !submission.busy) {
+      composer.current?.focus()
+      setFocusComposer(false)
     }
-    submission.clearFeedback()
-    watch(id)
+  }, [focusComposer, showMemory, submission.busy])
+
+  function newTask() {
+    if (state.phase === 'submitted' && prompt.trim() === state.task.prompt) {
+      setPrompt('')
+      submission.clearFeedback()
+    }
+    if (showMemory) window.location.hash = '#monitor'
+    setFocusComposer(true)
   }
 
   return (
-    <>
-      <header className="site-header">
-        <div className="site-header__inner">
-          <span className="site-header__brand">
-            <span className="site-mark" aria-hidden="true"><Workflow size={19} /></span>
-            <span>Foreman</span>
-          </span>
-          <div className="site-header__actions">
-            <nav className="site-nav" aria-label="Workspace">
-              <a href="#monitor" aria-current={showMemory ? undefined : 'page'}>Task monitor</a>
-              <a href="#memories" aria-current={showMemory ? 'page' : undefined}>Memories</a>
-            </nav>
-            <ThemeToggle theme={theme} onThemeChange={changeTheme} />
+    <WorkspaceShell
+      showMemory={showMemory}
+      theme={theme}
+      onThemeChange={changeTheme}
+      onNewTask={newTask}
+      onWatchTask={() => setWatchOpen(true)}
+      watchDisabled={submission.busy}
+    >
+      <div className="workspace-notices"><ApprovalModal key={watchAttempt} taskId={taskId} /></div>
+      <section className="monitor-view" aria-labelledby="monitor-title" hidden={showMemory}>
+        <header className="workspace-heading workspace-enter">
+          <div>
+            <h1 id="monitor-title">Task monitor</h1>
+            <p>Send work to your agents and review tool calls that need your approval.</p>
           </div>
-        </div>
-      </header>
-      <main className="workspace">
-        <div hidden={showMemory}>
-          <h1>Task monitor</h1>
-          <div className="task-controls">
-            <form
-              className="prompt-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                submission.submit(prompt)
-              }}
-            >
+          {taskId && (
+            <div className="watched-task" title={taskId}>
+              <span aria-hidden="true" />
+              <span>Watching</span>
+              <code>{taskId.slice(0, 8)}…</code>
+            </div>
+          )}
+        </header>
+        <form
+          className="prompt-form workspace-enter"
+          onSubmit={(event) => {
+            event.preventDefault()
+            submission.submit(prompt)
+          }}
+        >
+          <div className="prompt-form__intro">
+            <span className="prompt-form__mark"><SquarePen size={21} aria-hidden="true" /></span>
+            <div>
               <label htmlFor="task-prompt">Task prompt</label>
-              <textarea
-                id="task-prompt"
-                placeholder="Describe what you want Foreman to do"
-                rows={3}
-                required
-                maxLength={MAX_PROMPT_LENGTH}
-                disabled={submission.busy}
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-              />
-              <div className="prompt-form__actions">
-                <button className="watch-button" type="submit" disabled={submission.busy || !prompt.trim()}>
-                  <Play size={15} aria-hidden="true" /> {retry ? 'Retry task' : 'Run task'}
-                </button>
-                <div className="prompt-form__status" role="status">
-                  {submission.state.phase === 'reserving' && 'Preparing task…'}
-                  {submission.state.phase === 'connecting' && 'Connecting to live updates…'}
-                  {submission.state.phase === 'submitting' && 'Sending to the queue…'}
-                  {submission.state.phase === 'submitted' && 'Task submitted'}
-                </div>
-              </div>
-              {submission.state.phase === 'failed' && <p role="alert">{submission.state.message}</p>}
-            </form>
-            <form className="task-form" onSubmit={watchTask}>
-              <label htmlFor="task-id">Task ID</label>
-              <div className="task-form__actions">
-                <input
-                  id="task-id"
-                  name="task"
-                  placeholder="Paste a task UUID"
-                  value={draft}
-                  aria-invalid={invalid}
-                  aria-describedby={invalid ? 'task-error' : undefined}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={submission.busy}
-                  onChange={(event) => {
-                    setDraft(event.target.value)
-                    setInvalid(false)
-                  }}
-                />
-                <button className="watch-button" type="submit" disabled={submission.busy}>
-                  Watch task <ArrowRight size={16} aria-hidden="true" />
-                </button>
-                {taskId && (
-                  <button
-                    className="stop-button"
-                    type="button"
-                    aria-label="Stop watching"
-                    title="Stop watching"
-                    disabled={submission.busy}
-                    onClick={() => {
-                      submission.clearFeedback()
-                      setTaskId(null)
-                      setTaskUrl(null)
-                    }}
-                  >
-                    <X size={17} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              {invalid && <p id="task-error" role="alert">Enter a valid task UUID.</p>}
-            </form>
-          </div>
-        </div>
-        <div key={watchAttempt}>
-          <ApprovalModal taskId={taskId} />
-          <div hidden={showMemory}>
-            <div className="task-monitor">
-              <AgentGraph taskId={taskId} theme={theme} />
-              <EventTimeline taskId={taskId} />
+              <p id="prompt-guidance">Describe the outcome you want and any constraints.</p>
             </div>
           </div>
+          <div className="prompt-form__editor">
+            <textarea
+              ref={composer}
+              id="task-prompt"
+              placeholder="What should Foreman work on?"
+              aria-describedby="prompt-guidance"
+              rows={2}
+              required
+              maxLength={MAX_PROMPT_LENGTH}
+              disabled={submission.busy}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  submission.submit(prompt)
+                }
+              }}
+            />
+            <div className="prompt-form__footer">
+              <div className="prompt-form__status" role={failed ? 'alert' : 'status'}>{feedback}</div>
+              <div className="prompt-form__actions">
+                <span className="prompt-form__shortcut" aria-hidden="true"><kbd>Ctrl</kbd><kbd>↵</kbd></span>
+                <button
+                  className="button button--primary run-button"
+                  type="submit"
+                  disabled={submission.busy || !prompt.trim()}
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
+                >
+                  {retry ? 'Retry task' : 'Run task'}
+                  {submission.busy
+                    ? <LoaderCircle className="run-button__spinner" size={17} aria-hidden="true" />
+                    : <ArrowUpRight size={17} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <div className="task-monitor workspace-enter" key={watchAttempt}>
+          <AgentGraph taskId={taskId} theme={theme} />
+          <EventTimeline taskId={taskId} preferEventCount />
         </div>
-        {showMemory && <MemoryExplorer taskId={taskId} />}
-      </main>
-    </>
+      </section>
+      {showMemory && <MemoryExplorer taskId={taskId} className="workspace-enter" />}
+      {watchOpen && (
+        <WatchTaskDialog
+          taskId={taskId}
+          onDismiss={() => setWatchOpen(false)}
+          onWatch={(id) => {
+            submission.clearFeedback()
+            watch(id)
+            setWatchOpen(false)
+            if (showMemory) window.location.hash = '#monitor'
+          }}
+          onStop={() => {
+            submission.clearFeedback()
+            setTaskId(null)
+            setTaskUrl(null)
+            setWatchOpen(false)
+          }}
+        />
+      )}
+    </WorkspaceShell>
   )
 }
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><App /></StrictMode>,
+  <StrictMode><MotionConfig reducedMotion="user"><App /></MotionConfig></StrictMode>,
 )

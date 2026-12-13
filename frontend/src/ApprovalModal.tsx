@@ -189,7 +189,7 @@ function ApprovalDialog({ approval, submitting, error, onDismiss, onDecide }: {
 
   return (
     <dialog
-      className="approval-dialog"
+      className="approval-dialog surface-dialog"
       ref={dialog}
       aria-labelledby={titleId}
       aria-describedby={reasonId}
@@ -205,12 +205,14 @@ function ApprovalDialog({ approval, submitting, error, onDismiss, onDecide }: {
         <div className="approval-dialog__content">
           <header className="approval-dialog__header">
             <span className="approval-dialog__icon"><ShieldAlert size={22} aria-hidden="true" /></span>
+            <div>
+              <h2 id={titleId} ref={heading} tabIndex={-1}>Approval required</h2>
+              <p className="approval-dialog__reason" id={reasonId}>{approval.reason}</p>
+            </div>
             <button className="approval-dialog__close" type="button" onClick={onDismiss} aria-label="Close approval review">
               <X size={19} aria-hidden="true" />
             </button>
           </header>
-          <h2 id={titleId} ref={heading} tabIndex={-1}>Approval required</h2>
-          <p className="approval-dialog__reason" id={reasonId}>{approval.reason}</p>
           <details className="approval-dialog__prompt">
             <summary>Original task</summary>
             <p>{approval.prompt}</p>

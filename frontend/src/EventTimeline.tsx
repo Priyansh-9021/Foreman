@@ -8,6 +8,7 @@ import './event-timeline.css'
 export type EventTimelineProps = {
   taskId: string | null
   className?: string
+  preferEventCount?: boolean
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
@@ -41,12 +42,12 @@ function TimelineRow({ entry }: { entry: TimelineEntry }) {
   )
 }
 
-export function EventTimeline({ taskId, className }: EventTimelineProps) {
+export function EventTimeline({ taskId, className, preferEventCount = false }: EventTimelineProps) {
   const id = normalizeTaskId(taskId)
-  return <TaskTimeline key={id} taskId={id} className={className} />
+  return <TaskTimeline key={id} taskId={id} className={className} preferEventCount={preferEventCount} />
 }
 
-function TaskTimeline({ taskId, className }: EventTimelineProps) {
+function TaskTimeline({ taskId, className, preferEventCount }: EventTimelineProps) {
   const [state, dispatch] = useReducer(reduceTimeline, taskId, initialTimeline)
   const [following, setFollowing] = useState(true)
   const log = useRef<HTMLDivElement>(null)
@@ -60,8 +61,9 @@ function TaskTimeline({ taskId, className }: EventTimelineProps) {
   }, [following, state.entries])
 
   const isEmpty = state.entries.length === 0
+  const showConnection = !preferEventCount || state.connection === 'offline' || state.connection === 'reconnecting'
   const emptyText = {
-    idle: 'Enter a task ID to watch its updates.',
+    idle: 'Run a task or watch an existing one to see its events.',
     connecting: 'Opening the event stream…',
     live: 'Waiting for the first task update.',
     reconnecting: 'Waiting for the stream to reconnect.',
@@ -71,10 +73,14 @@ function TaskTimeline({ taskId, className }: EventTimelineProps) {
   return (
     <section className={['event-timeline', className].filter(Boolean).join(' ')} aria-labelledby={headingId}>
       <header className="event-timeline__header">
-        <h2 id={headingId}>Event timeline</h2>
-        <span className="event-timeline__connection" data-connection={state.connection} role="status">
-          <span aria-hidden="true" />{connectionLabel[state.connection]}
-        </span>
+        <h2 id={headingId}><span><Activity size={18} aria-hidden="true" /></span> Event timeline</h2>
+        {showConnection ? (
+          <span className="event-timeline__connection" data-connection={state.connection} role="status">
+            <span aria-hidden="true" />{connectionLabel[state.connection]}
+          </span>
+        ) : !isEmpty && (
+          <span className="event-timeline__count">{state.entries.length} {state.entries.length === 1 ? 'event' : 'events'}</span>
+        )}
       </header>
       <div className="event-timeline__body">
         <div

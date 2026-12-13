@@ -12,7 +12,7 @@ vi.mock('@xyflow/react', () => ({
   BackgroundVariant: { Dots: 'dots' },
   Controls: () => null,
   Handle: () => null,
-  Position: { Top: 'top', Bottom: 'bottom', Left: 'left' },
+  Position: { Right: 'right', Left: 'left' },
   useReactFlow: () => ({ setViewport: () => setViewport(), viewportInitialized: true }),
   ReactFlow: ({ nodes, edges, nodeTypes, children, forceColorMode }: {
     nodes: Array<{ id: string; type: string; data: unknown }>
